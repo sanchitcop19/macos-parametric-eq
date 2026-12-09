@@ -52,8 +52,11 @@ jobs:
           mkdir -p "$RUNNER_TEMP/a" "$RUNNER_TEMP/b"
           ditto target/EQ.app "$RUNNER_TEMP/a/EQ.app"
           ditto target/EQ.app "$RUNNER_TEMP/b/EQ.app"
-          sh scripts/local-sign.sh "$RUNNER_TEMP/a/EQ.app"
-          security list-keychains -d user
+          sh scripts/local-sign.sh "$RUNNER_TEMP/a/EQ.app" || {
+            security find-identity -p codesigning "$HOME/Library/Application Support/EQ/signing/eq-signing.keychain-db"
+            exit 1
+          }
+          security list-keychains -d user | grep -v eq-signing
           sh scripts/local-sign.sh "$RUNNER_TEMP/b/EQ.app"
           a=$(codesign -d -r- "$RUNNER_TEMP/a/EQ.app" 2>&1 | grep '^designated')
           b=$(codesign -d -r- "$RUNNER_TEMP/b/EQ.app" 2>&1 | grep '^designated')

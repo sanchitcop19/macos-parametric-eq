@@ -55,11 +55,20 @@ CNF
     step "unlock the new keychain" security unlock-keychain -p "$password" "$keychain"
     step "import the certificate" security import "$work/signing.p12" -k "$keychain" -P "$password" -T /usr/bin/codesign
     step "let codesign use the key" security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$password" "$keychain" >/dev/null
+    rm -rf "$work"
+    trap - EXIT
 fi
 
 step "unlock the keychain" security unlock-keychain -p "$(cat "$passfile")" "$keychain"
 identity=$(security find-identity "$keychain" | awk -v name="\"$name\"" '$0 ~ name { print $2; exit }')
 [ -n "$identity" ] || { echo "error: no $name identity in $keychain" >&2; exit 1; }
+
+# codesign finds identities only in keychains on the search list, so this one joins it while
+# signing and the list is put back afterwards.
+searchlist=$(security list-keychains -d user)
+restore() { printf '%s\n' "$searchlist" | xargs security list-keychains -d user -s; }
+trap restore EXIT
+printf '%s\n' "\"$keychain\"" "$searchlist" | step "add the keychain to the search list" xargs security list-keychains -d user -s
 
 entitlements=$(mktemp)
 codesign -d --entitlements - --xml "$app" > "$entitlements" 2>/dev/null || true
