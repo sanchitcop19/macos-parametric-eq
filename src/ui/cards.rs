@@ -134,16 +134,20 @@ fn name(ui: &mut Ui, text: RichText) {
 
 fn tone(ui: &mut Ui, state: &mut EqState) {
     card(ui, |ui| {
-        heading(ui, "Bass", None);
-        slider(ui, gain(&mut state.bass_db));
+        ui.horizontal(|ui| {
+            name(ui, RichText::new("Bass").strong());
+            slider(ui, gain(&mut state.bass_db));
+        });
         hint(ui, "Thinner, cleaner", "Fuller, more thump");
         labeled(ui, "Starts below", freq(&mut state.bass_hz, BASS_HZ_RANGE))
             .on_hover_text("Up to where the bass setting reaches");
         hint(ui, "Only deep rumble", "Reaches into voices");
     });
     card(ui, |ui| {
-        heading(ui, "Treble", None);
-        slider(ui, gain(&mut state.treble_db));
+        ui.horizontal(|ui| {
+            name(ui, RichText::new("Treble").strong());
+            slider(ui, gain(&mut state.treble_db));
+        });
         hint(ui, "Smoother, darker", "More detail, can sting");
         labeled(ui, "Starts above", freq(&mut state.treble_hz, TREBLE_HZ_RANGE))
             .on_hover_text("Down to where the treble setting reaches");
