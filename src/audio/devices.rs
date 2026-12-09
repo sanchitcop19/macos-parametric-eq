@@ -6,6 +6,7 @@ use objc2_core_audio::{
     kAudioDevicePropertyDeviceUID, kAudioDevicePropertyIOProcStreamUsage,
     kAudioDevicePropertyNominalSampleRate, kAudioDevicePropertyPreferredChannelsForStereo,
     kAudioDevicePropertyStreams, kAudioDevicePropertyTransportType,
+    kAudioDevicePropertyVolumeDecibels, kAudioDevicePropertyVolumeScalar,
     kAudioDeviceTransportTypeAggregate, kAudioHardwarePropertyDefaultOutputDevice,
     kAudioHardwarePropertyDevices, kAudioHardwarePropertyProcessObjectList,
     kAudioHardwarePropertyTranslatePIDToProcessObject, kAudioProcessPropertyBundleID, kAudioObjectPropertyElementMain,
@@ -121,6 +122,39 @@ pub fn sample_rate(device: AudioObjectID) -> Option<f64> {
 
 pub fn device_uid(device: AudioObjectID) -> Option<Retained<NSString>> {
     get_string(device, kAudioDevicePropertyDeviceUID)
+}
+
+/// Reads an f32 output property of one channel (element), where 0 is the whole device.
+fn output_f32(device: AudioObjectID, selector: AudioObjectPropertySelector, element: u32) -> Option<f32> {
+    let mut address = AudioObjectPropertyAddress { mSelector: selector, mScope: OUTPUT, mElement: element };
+    let mut size = size_of::<f32>() as u32;
+    let mut value = 0f32;
+    let status = unsafe {
+        AudioObjectGetPropertyData(
+            device,
+            NonNull::from(&mut address),
+            0,
+            std::ptr::null(),
+            NonNull::from(&mut size),
+            NonNull::from(&mut value).cast(),
+        )
+    };
+    (status == 0 && size as usize == size_of::<f32>() && value.is_finite()).then_some(value)
+}
+
+/// The output's volume in dB, as its volume control sets it. Devices with no control of
+/// their own, like most USB interfaces, have none.
+pub fn volume_db(device: AudioObjectID) -> Option<f32> {
+    let read = |selector| {
+        output_f32(device, selector, kAudioObjectPropertyElementMain).or_else(|| {
+            let channels: Vec<f32> = (1..=2).filter_map(|ch| output_f32(device, selector, ch)).collect();
+            (!channels.is_empty()).then(|| channels.iter().sum::<f32>() / channels.len() as f32)
+        })
+    };
+    read(kAudioDevicePropertyVolumeDecibels).or_else(|| {
+        // A volume slider without a dB scale: treat it as the usual 40·log10 taper.
+        read(kAudioDevicePropertyVolumeScalar).map(|v| 40.0 * v.max(1e-4).log10())
+    })
 }
 
 pub fn device_name(device: AudioObjectID) -> Option<String> {

@@ -114,6 +114,8 @@ pub struct View<'a> {
     pub ab: Option<AbView>,
     /// The live spectrum, one level in dB per point, while it is shown and audio runs.
     pub spectrum: Option<&'a [f32]>,
+    /// The output's volume in dB, read while loudness compensation is on.
+    pub volume_db: Option<f32>,
 }
 
 /// Lays out the window: the top bar, the curve, and the bands or sliders under it. Returns
@@ -146,7 +148,7 @@ pub fn window(ui: &mut Ui, settings: &mut Settings, selected: &mut Option<usize>
         .default_size(EDITOR_HEIGHT)
         .min_size(200.0)
         .show(ui, |ui| {
-            controls::editor(ui, &mut settings.eq, selected, view.ab.as_ref(), &mut requests);
+            controls::editor(ui, &mut settings.eq, &mut settings.effects, selected, view, &mut requests);
         });
     let curve = CentralPanel::default()
         .frame(panel(Margin { left: 16, right: 16, top: 4, bottom: 4 }))
@@ -365,6 +367,7 @@ mod mark_tests {
                 sweep: Some((1_000.0, progress)),
                 sweep_open: false,
                 sweep_ready: true,
+                volume_db: None,
                 ab: None,
                 spectrum: None,
             };
@@ -432,6 +435,7 @@ mod ab_tests {
                         sweep: None,
                         sweep_open: false,
                         sweep_ready: true,
+                        volume_db: None,
                         ab: ab.as_ref().map(|ab| AbView { reference: ab.reference.clone(), ..*ab }),
                         spectrum: None,
                     };
@@ -512,6 +516,7 @@ mod frame_tests {
                     sweep: None,
                     sweep_open: false,
                     sweep_ready: true,
+                    volume_db: None,
                     ab: None,
                     spectrum: None,
                 };
