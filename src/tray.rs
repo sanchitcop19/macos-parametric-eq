@@ -1,17 +1,20 @@
-use crate::menu::{Command, MenuState, PresetItems};
+use crate::menu::{self, Command, MenuState, PresetItems};
 use muda::{CheckMenuItem, MenuItem, PredefinedMenuItem, Submenu};
 use tray_icon::{Icon, TrayIcon, TrayIconBuilder};
 
 /// Pixels per side: 18 pt, the height of a menu bar icon, at 2x.
 const ICON_SIZE: u32 = 36;
-/// Where the preset items go in the menu: after Bypass and its separator.
-const PRESETS_AT: usize = 2;
+/// Where the preset items go in the menu: after Bypass, the two smart EQ switches and a
+/// separator.
+const PRESETS_AT: usize = 4;
 
 /// The menu bar item, which keeps EQ within reach while its window is closed.
 pub struct Tray {
     _icon: TrayIcon,
     menu: Submenu,
     bypass: CheckMenuItem,
+    smart: CheckMenuItem,
+    heavy: CheckMenuItem,
     presets: PresetItems,
     login: CheckMenuItem,
 }
@@ -43,6 +46,8 @@ impl Tray {
     pub fn install() -> Result<Tray, Box<dyn std::error::Error>> {
         let bypass =
             CheckMenuItem::with_id(Command::ToggleBypass.id(), "Bypass", true, false, None);
+        let smart = menu::smart_item();
+        let heavy = menu::heavy_item();
         let show = MenuItem::with_id(Command::ShowWindow.id(), "Show EQ", true, None);
         let login =
             CheckMenuItem::with_id(Command::ToggleLogin.id(), "Open at Login", true, false, None);
@@ -51,7 +56,7 @@ impl Tray {
         let menu = Submenu::with_items(
             "EQ",
             true,
-            &[&bypass, &separator(), &show, &login, &separator(), &quit],
+            &[&bypass, &smart, &heavy, &separator(), &show, &login, &separator(), &quit],
         )?;
         let icon = TrayIconBuilder::new()
             .with_icon_templated(icon())
@@ -62,6 +67,8 @@ impl Tray {
             _icon: icon,
             menu,
             bypass,
+            smart,
+            heavy,
             presets: PresetItems::default(),
             login,
         })
@@ -73,6 +80,8 @@ impl Tray {
         }
         self.presets.check(state.active_preset);
         self.bypass.set_checked(state.bypass);
+        self.smart.set_checked(state.smart);
+        self.heavy.set_checked(state.heavy);
         self.login.set_checked(state.open_at_login);
     }
 }

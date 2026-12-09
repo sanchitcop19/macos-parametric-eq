@@ -1,6 +1,8 @@
 pub mod controls;
 pub mod curve;
 pub mod graphic;
+pub mod headphones;
+pub mod listen;
 pub mod presets;
 pub mod rules;
 #[cfg(test)]
@@ -75,6 +77,8 @@ pub struct Requests {
     pub ab: Option<AbRequest>,
     /// Show or hide the spectrum.
     pub spectrum: Option<bool>,
+    /// Open the Smart EQ & Compare window.
+    pub listen: bool,
 }
 
 /// What can be asked of the A/B comparison from the window.

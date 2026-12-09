@@ -1,3 +1,4 @@
+pub mod analyzer;
 pub mod biquad;
 pub mod chain;
 pub mod crossfeed;

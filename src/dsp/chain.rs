@@ -55,6 +55,15 @@ impl ChainParams {
         self
     }
 
+    /// The same with smart EQ's filters after the rest, at `gains` dB.
+    pub fn with_smart(mut self, gains: &[f32; crate::smart::FILTERS], sample_rate: f64) -> Self {
+        let (coeffs, trim) = crate::smart::filters(gains, sample_rate);
+        let len = self.stages.len;
+        self.stages.coeffs[len..len + coeffs.len()].copy_from_slice(&coeffs);
+        self.stages.len += coeffs.len();
+        self.trimmed(trim)
+    }
+
     /// The same, turned down by `db`, as an A/B does to its louder side. The audio thread
     /// glides to a new gain, so the change does not click.
     pub fn trimmed(mut self, db: f32) -> Self {
@@ -290,6 +299,19 @@ mod tests {
             clip_protection: false,
             ..EqState::default()
         }
+    }
+
+    #[test]
+    fn smart_eq_runs_after_the_editor_and_is_turned_down_by_its_boost() {
+        let state = state_with_peak(-6.0);
+        let plain = ChainParams::from_state(&state, FS);
+        let smart = plain.with_smart(&crate::smart::HEAVY, FS);
+        assert_eq!(smart.stages.len, plain.stages.len + crate::smart::FILTERS);
+        assert_eq!(smart.stages.coeffs[..plain.stages.len], plain.stages.coeffs[..plain.stages.len]);
+        let at = |p: &ChainParams, f| p.stages.magnitude_db(f, FS) + 20.0 * p.gain[0].log10();
+        // The bass shelf's boost and the trim cancel deep down; the cuts above are deeper.
+        assert!(at(&smart, 30.0).abs() < 0.2, "{}", at(&smart, 30.0));
+        assert!(at(&smart, 3_200.0) < at(&plain, 3_200.0) - 2.0);
     }
 
     #[test]

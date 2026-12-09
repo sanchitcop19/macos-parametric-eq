@@ -7,9 +7,10 @@ pub const TREBLE_HZ: f64 = 10_000.0;
 const TONE_Q: f64 = 0.707;
 /// Balance never turns a channel down further than this.
 pub const MAX_BALANCE_CUT_DB: f32 = -60.0;
-/// Bass, treble, and the most filters either mode uses.
-pub const MAX_STAGES: usize =
-    2 + if graphic::MAX_FILTERS > MAX_BANDS { graphic::MAX_FILTERS } else { MAX_BANDS };
+/// Bass, treble, the most filters either mode uses, and smart EQ's.
+pub const MAX_STAGES: usize = 2
+    + if graphic::MAX_FILTERS > MAX_BANDS { graphic::MAX_FILTERS } else { MAX_BANDS }
+    + crate::smart::FILTERS;
 
 /// The filters a state runs through, in order. The first two are bass and treble; each
 /// keeps its slot from one call to the next, so a change glides instead of jumping.
@@ -43,12 +44,11 @@ impl Stages {
                 graphic::design(state.graphic.band_count, &state.graphic.gains_db, sample_rate)
             }
         };
-        for (slot, c) in coeffs[2..].iter_mut().zip(&editor) {
-            *slot = *c;
-        }
+        let editor = &editor[..editor.len().min(MAX_STAGES - 2 - crate::smart::FILTERS)];
+        coeffs[2..2 + editor.len()].copy_from_slice(editor);
         Stages {
             coeffs,
-            len: 2 + editor.len().min(MAX_STAGES - 2),
+            len: 2 + editor.len(),
         }
     }
 

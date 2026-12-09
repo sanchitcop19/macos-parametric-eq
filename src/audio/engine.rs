@@ -1,6 +1,7 @@
 use super::aggregate::Aggregate;
 use super::devices;
 use super::tap::{Selection, Tap};
+use crate::dsp::analyzer::{Analyzer, Reading};
 use crate::dsp::chain::{Chain, ChainParams};
 use crate::dsp::sweep::SweepGenerator;
 use crate::rules::MAX_APP_RULES;
@@ -101,6 +102,9 @@ struct Callback {
     sample_rate: f64,
     /// What plays, after the EQ, for the spectrum. A full queue drops samples.
     spectrum: rtrb::Producer<f32>,
+    /// Measures the tapped audio, before the EQ, for smart EQ.
+    analyzer: Analyzer,
+    readings: rtrb::Producer<Reading>,
 }
 
 /// Running tap → EQ → output pipeline. Dropping it restores normal system audio.
@@ -116,6 +120,8 @@ pub struct Engine {
     pub meters: Arc<Meters>,
     /// What plays, after the EQ, while the window shows the spectrum.
     pub spectrum: rtrb::Consumer<f32>,
+    /// What the analyzer measured, a reading every tenth of a second.
+    pub readings: rtrb::Consumer<Reading>,
     pub output_device: AudioObjectID,
     pub sample_rate: f64,
 }
@@ -185,6 +191,8 @@ impl Engine {
             })
             .collect();
         let (spectrum_producer, spectrum) = rtrb::RingBuffer::new(crate::dsp::spectrum::QUEUE);
+        // A minute of readings, so none are lost while the app is busy.
+        let (reading_producer, readings) = rtrb::RingBuffer::new(600);
         let callback = Box::into_raw(Box::new(Callback {
             chain: Chain::new(sample_rate, &main_params),
             params: consumer,
@@ -195,6 +203,8 @@ impl Engine {
             sweep: None,
             sample_rate,
             spectrum: spectrum_producer,
+            analyzer: Analyzer::new(sample_rate),
+            readings: reading_producer,
         }));
 
         let mut proc_id: AudioDeviceIOProcID = None;
@@ -232,6 +242,7 @@ impl Engine {
             app_params: app_producers,
             meters,
             spectrum,
+            readings,
             output_device,
             sample_rate,
         })
@@ -414,9 +425,16 @@ fn process(callback: &mut Callback, input: &[AudioBuffer], output: &[AudioBuffer
                 let sample = sweep.advance_sample();
                 [sample, sample]
             }
-            None => unsafe {
-                [*in_l.data.add(i * in_l.stride), *in_r.data.add(i * in_r.stride)]
-            },
+            None => {
+                let x = unsafe {
+                    [*in_l.data.add(i * in_l.stride), *in_r.data.add(i * in_r.stride)]
+                };
+                // Only the music is measured, never a sweep. A full queue drops the reading.
+                if let Some(reading) = callback.analyzer.tick((x[0] + x[1]) * 0.5) {
+                    let _ = callback.readings.push(reading);
+                }
+                x
+            }
         };
         unsafe {
             let mut y = callback.chain.tick(x);
@@ -459,6 +477,7 @@ fn process(callback: &mut Callback, input: &[AudioBuffer], output: &[AudioBuffer
     }
     callback.chain.flush_denormals();
     callback.apps.iter_mut().for_each(|app| app.chain.flush_denormals());
+    callback.analyzer.flush_denormals();
     Meters::raise(&callback.meters.input, in_peak);
     Meters::raise(&callback.meters.output, out_peak);
 }
@@ -494,6 +513,7 @@ mod tests {
         state.sweep.toggle();
         let (mut producer, consumer) = rtrb::RingBuffer::new(4);
         let meters = Arc::new(Meters::default());
+        let (reading_producer, mut readings) = rtrb::RingBuffer::new(600);
         let mut callback = Callback {
             chain: Chain::new(48_000.0, &ChainParams::from_state(&state, 48_000.0)),
             params: consumer,
@@ -504,11 +524,14 @@ mod tests {
             sweep: None,
             sample_rate: 48_000.0,
             spectrum: rtrb::RingBuffer::new(4).0,
+            analyzer: Analyzer::new(48_000.0),
+            readings: reading_producer,
         };
         let params = ChainParams::from_state(&state, 48_000.0);
         producer.push(params).unwrap();
         assert!(run(&mut callback, 10) > 0.1, "the sweep plays");
         assert!(meters.sweep_position().is_some());
+        assert!(readings.pop().is_err(), "smart EQ never measures the sweep");
         run(&mut callback, 50);
         assert_eq!(meters.sweep_finished(), state.sweep.run);
         assert!(meters.sweep_position().is_none());
@@ -575,6 +598,8 @@ mod tests {
             sweep: None,
             sample_rate: 48_000.0,
             spectrum: rtrb::RingBuffer::new(4).0,
+            analyzer: Analyzer::new(48_000.0),
+            readings: rtrb::RingBuffer::new(4).0,
         };
         let near = |a: f32, b: f32| (a - b).abs() < 1e-3;
         assert!(near(mix(&mut callback, &[0.4, 0.0]), 0.2), "the main tap through the main EQ");
