@@ -36,3 +36,12 @@ jobs:
         with:
           name: screenshots
           path: docs/screenshot-*.png
+
+      # Also in the log, as base64, for reviewers who can read the log but not artifacts.
+      - name: Print pictures
+        run: |
+          for f in docs/screenshot-*.png; do
+            echo "::group::$f"
+            base64 -b 76 -i "$f" | sed "s|^|PNG $(basename "$f") |"
+            echo "::endgroup::"
+          done
