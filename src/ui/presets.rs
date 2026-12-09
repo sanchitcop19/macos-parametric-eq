@@ -18,6 +18,8 @@ pub enum PresetAction {
     RenameAt(usize),
     DeleteAt(usize),
     Import,
+    /// Write the current sound as an Equalizer APO file.
+    Export,
 }
 
 /// The active preset, if it is one of the user's own and so can be changed.
@@ -91,6 +93,7 @@ pub fn picker(ui: &mut Ui, settings: &Settings) -> Option<PresetAction> {
             item(ui, own.is_some(), "Delete…", PresetAction::Delete);
             ui.separator();
             item(ui, true, "Import…", PresetAction::Import);
+            item(ui, true, "Export…", PresetAction::Export);
         })
         .response
         .on_hover_text("Save this sound as a preset, or load one");

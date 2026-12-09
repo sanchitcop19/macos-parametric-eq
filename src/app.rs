@@ -5,6 +5,7 @@ use crate::audio::engine::Engine;
 use crate::dsp::chain::ChainParams;
 use crate::dsp::spectrum::{self, Spectrum};
 use crate::history::History;
+use crate::export;
 use crate::import;
 use crate::login;
 use crate::menu::{AppMenu, Command, MenuState};
@@ -499,6 +500,28 @@ impl App {
                     self.import(&path);
                 }
             }
+            PresetAction::Export => self.export(),
+        }
+    }
+
+    /// Saves the current sound as an Equalizer APO file, for other equalizers.
+    fn export(&mut self) {
+        let name = self.settings.active_preset.clone().unwrap_or_else(|| "EQ".into());
+        let Some(path) = rfd::FileDialog::new()
+            .set_title("Export for Equalizer APO, AutoEq, Peace or Wavelet")
+            .set_file_name(export::file_name(&name, self.settings.eq.mode))
+            .add_filter("Equalizer APO", &["txt"])
+            .save_file()
+        else {
+            return;
+        };
+        let text = export::equalizer_apo(&self.settings.eq, &name);
+        match std::fs::write(&path, text) {
+            Ok(()) => {
+                let file = path.file_name().map(|f| f.to_string_lossy().into_owned()).unwrap_or_default();
+                self.notify(format!("Exported “{file}”"));
+            }
+            Err(error) => self.notify_for(format!("Could not export: {error}"), WARNING_HOLD),
         }
     }
 
