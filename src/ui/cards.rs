@@ -89,14 +89,14 @@ fn card(ui: &mut Ui, add: impl FnOnce(&mut Ui)) -> Response {
         .fill(p.plot)
         .stroke(Stroke::new(1.0, p.hairline))
         .corner_radius(10)
-        .inner_margin(Margin::symmetric(12, 8))
+        .inner_margin(Margin::symmetric(12, 6))
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.spacing_mut().item_spacing.y = 3.0;
             add(ui);
         })
         .response;
-    ui.add_space(4.0);
+    ui.add_space(3.0);
     card
 }
 

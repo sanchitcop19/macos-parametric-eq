@@ -19,7 +19,7 @@ use presets::PresetAction;
 /// Room the lower panel starts with: the mode, bands or sliders, buttons and tone controls.
 const EDITOR_HEIGHT: f32 = 300.0;
 /// Room the simple settings start with: enough for every card at the usual window size.
-const CARDS_HEIGHT: f32 = 390.0;
+const CARDS_HEIGHT: f32 = 360.0;
 /// Over full scale by less than this still counts as fitting.
 const OVER_THRESHOLD_DB: f32 = 0.05;
 const FULL_MESSAGE: &str = "All 32 bands are in use. Remove one to add another.";
@@ -158,7 +158,7 @@ pub fn window(ui: &mut Ui, settings: &mut Settings, selected: &mut Option<usize>
     // The cards keep their own height, and either keeps the curve at least a third.
     let room = ui.available_height();
     // Room kept for the curve: a third, and never under 180 points unless the window is tiny.
-    let keep = (room * 0.32).max(180.0).min(room * 0.6);
+    let keep = (room * 0.34).max(180.0).min(room * 0.6);
     let lower = Panel::bottom(if settings.show_bands { "bands" } else { "cards" })
         .frame(panel(Margin { left: 8, right: 16, top: 8, bottom: 12 }))
         .show_separator_line(false);
