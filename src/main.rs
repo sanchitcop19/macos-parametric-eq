@@ -7,6 +7,7 @@ mod history;
 mod import;
 mod login;
 mod menu;
+mod rules;
 mod state;
 mod tray;
 mod ui;
@@ -40,9 +41,13 @@ fn headless(seconds: u64) -> Result<(), String> {
     if let Some(problem) = problem {
         eprintln!("warning: {problem}");
     }
-    let state = settings.eq;
     let device = devices::default_output_device().ok_or("no default output device")?;
-    let engine = Engine::start(device, |rate| ChainParams::from_state(&state, rate))?;
+    let apps = rules::taps(&settings.rules, &devices::Processes::default().list());
+    let processes: Vec<_> = apps.iter().map(|(_, processes)| processes.clone()).collect();
+    let engine = Engine::start(device, &processes, |rate| {
+        let apps = apps.iter().map(|(app, _)| ChainParams::from_state(&settings.app_state(app), rate));
+        (ChainParams::from_state(&settings.eq, rate), apps.collect())
+    })?;
     println!(
         "processing audio for \"{}\" at {} Hz",
         devices::device_name(device).unwrap_or_default(),

@@ -56,6 +56,13 @@ output device and volume keys keep working as usual.
   your presets to rename or delete it. Applying a preset can be undone.
 - **A curve for each output.** Speakers and headphones each remember their own EQ and get
   it back when you switch to them. Turn this off under Equalizer to use one curve everywhere.
+- **A preset for each app.** In **Apps & Outputs**, give an app its own preset, or none,
+  so Spotify can play through one curve while a Zoom call stays flat. Everything else
+  plays through the main EQ. Up to 8 apps. Safari plays through a system helper, so it
+  can't have its own preset.
+- **Presets that load with an output.** Choose a preset for an output in **Apps &
+  Outputs**, and it loads whenever that output is chosen, such as when your headphones
+  connect. It wins over the curve the output kept last time.
 - **AutoEq import.** Load a headphone correction from [AutoEq](https://autoeq.app), or any
   Equalizer APO `ParametricEQ.txt` file, as a preset. Importing never replaces a preset you
   already have: a name in use gets a number.
@@ -125,6 +132,8 @@ normal audio immediately.
 | Undo, redo | ⌘Z, ⇧⌘Z |
 | Save the curve as a preset | Choose **Save As…** from the preset menu, or press ⇧⌘S |
 | Update the current preset | ⌘S |
+| Give an app its own preset | **Apps & Outputs > Add app…**, then choose its preset |
+| Load a preset when headphones connect | **Apps & Outputs > Add output…**, then choose its preset |
 | Import an AutoEq file | **Presets > Import…**, or drop the `.txt` file on the window |
 | Keep EQ running out of sight | Close the window; reopen it from the menu bar item or the Dock |
 | Start EQ when you log in | **EQ > Open at Login** |

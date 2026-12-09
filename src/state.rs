@@ -1,4 +1,5 @@
 use crate::dsp::graphic;
+use crate::rules::Rules;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io::Write;
@@ -524,6 +525,9 @@ pub struct Settings {
     /// the speakers or headphones that rang, whether or not each device keeps its own curve.
     #[serde(default)]
     marks: BTreeMap<String, Vec<f32>>,
+    /// Presets chosen automatically, for chosen apps and outputs.
+    #[serde(default)]
+    pub rules: Rules,
 }
 
 /// Most marks kept for one output.
@@ -565,6 +569,7 @@ impl Default for Settings {
             devices: BTreeMap::new(),
             window_hidden: false,
             marks: BTreeMap::new(),
+            rules: Rules::default(),
         }
     }
 }
@@ -676,6 +681,7 @@ impl Settings {
                 *active = Some(name.into());
             }
         });
+        self.rules.rename_preset(&old, Some(name));
         Ok(name.into())
     }
 
@@ -688,6 +694,7 @@ impl Settings {
                 *active = None;
             }
         });
+        self.rules.rename_preset(&removed, None);
         Ok(removed)
     }
 
@@ -708,7 +715,7 @@ impl Settings {
         }
         let previous = self.current_device.replace(uid.into());
         if !self.per_device {
-            return false;
+            return self.apply_output_rule(uid).is_some();
         }
         if let Some(previous) = previous {
             self.devices.insert(
@@ -719,13 +726,22 @@ impl Settings {
                 },
             );
         }
-        let Some(device) = self.devices.get(uid) else {
-            return false;
+        let changed = match self.devices.get(uid) {
+            Some(device) => {
+                let changed = device.curve != self.eq.curve();
+                self.eq.set_curve(&device.curve);
+                self.active_preset = device.active_preset.clone();
+                changed
+            }
+            None => false,
         };
-        let changed = device.curve != self.eq.curve();
-        self.eq.set_curve(&device.curve);
-        self.active_preset = device.active_preset.clone();
-        changed
+        // A preset chosen for the output wins over the curve it was left with.
+        self.apply_output_rule(uid).is_some() || changed
+    }
+
+    /// UID of the output device the equalizer currently belongs to.
+    pub fn current_device(&self) -> Option<&str> {
+        self.current_device.as_deref()
     }
 
     /// Gives every user preset a usable name, distinct from the built-in ones and from
@@ -755,6 +771,7 @@ impl Settings {
                             *active = Some(name.clone());
                         }
                     });
+                    self.rules.rename_preset(&old, Some(&name));
                 }
             }
             taken.insert(key(&name));
@@ -771,6 +788,7 @@ impl Settings {
         self.marks.values_mut().for_each(clean_marks);
         self.marks.retain(|_, marks| !marks.is_empty());
         self.sanitize_names();
+        self.rules.sanitize();
     }
 
     /// The peaks marked for the current output device.
@@ -797,7 +815,7 @@ impl Settings {
 
     /// Settings read from a file and made safe, or None if they are not settings this
     /// version can read.
-    fn parse(bytes: &[u8]) -> Option<Self> {
+    pub(crate) fn parse(bytes: &[u8]) -> Option<Self> {
         let mut settings: Settings = serde_json::from_slice(bytes).ok()?;
         settings.sanitize();
         Some(settings)

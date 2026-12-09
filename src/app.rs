@@ -7,6 +7,7 @@ use crate::history::History;
 use crate::import;
 use crate::login;
 use crate::menu::{AppMenu, Command, MenuState};
+use crate::rules;
 use crate::state::{LoadProblem, MAX_BANDS, Mode, Settings};
 use crate::ui::controls::{Level, Status};
 use crate::ui::presets::{self, Dialog, Outcome, PresetAction};
@@ -47,8 +48,13 @@ struct Notice {
     undo: Option<u64>,
 }
 
+/// Apps playing through a preset of their own: each one's bundle ID and processes.
+type AppTaps = Vec<(String, Vec<AudioObjectID>)>;
+
 struct Running {
     engine: Engine,
+    /// The apps the engine taps apart from the rest, in the order of its app chains.
+    apps: AppTaps,
     /// The output device's own sample rate when the engine started.
     device_rate: Option<f64>,
     device_name: String,
@@ -60,6 +66,7 @@ struct Starting {
     receiver: mpsc::Receiver<Result<Running, String>>,
     device: AudioObjectID,
     rate: Option<f64>,
+    apps: AppTaps,
     since: Instant,
 }
 
@@ -117,6 +124,11 @@ pub struct App {
     sweep_open: bool,
     /// The A/B comparison, once A has been set.
     ab: Option<Ab>,
+    /// The audio processes, for the apps with a preset of their own.
+    processes: devices::Processes,
+    /// Whether the Apps & Outputs panel is open, and what it offers to add.
+    rules_open: bool,
+    rule_choices: ui::rules::Choices,
 }
 
 impl App {
@@ -151,6 +163,9 @@ impl App {
             history: History::default(),
             sweep_open: false,
             ab: None,
+            processes: devices::Processes::default(),
+            rules_open: false,
+            rule_choices: ui::rules::Choices::default(),
             menu: AppMenu::install(ctx)
                 .inspect_err(|error| eprintln!("could not build the menu bar: {error}"))
                 .ok(),
@@ -186,19 +201,23 @@ impl App {
             return;
         };
         let device_rate = devices::sample_rate(device);
+        // The engine restarts when an app with a preset of its own starts or stops playing.
+        let apps = if self.settings.rules.apps.is_empty() {
+            Vec::new()
+        } else {
+            rules::taps(&self.settings.rules, &self.processes.list())
+        };
         // A start waiting for an output that is no longer the default is dropped. Its thread
         // then cannot hand the engine over, and drops it as soon as the start returns.
         if let Some(starting) = &self.starting {
-            if starting.device == device && starting.rate == device_rate {
+            if starting.device == device && starting.rate == device_rate && starting.apps == apps {
                 return;
             }
             self.starting = None;
         }
-        if self
-            .running
-            .as_ref()
-            .is_some_and(|r| r.engine.output_device == device && r.device_rate == device_rate)
-        {
+        if self.running.as_ref().is_some_and(|r| {
+            r.engine.output_device == device && r.device_rate == device_rate && r.apps == apps
+        }) {
             return;
         }
         // An output that failed is tried again after a pause, not on every poll.
@@ -210,8 +229,10 @@ impl App {
             return;
         }
 
-        if let Some(uid) = devices::device_uid(device)
-            && self.settings.switch_device(&uid.to_string())
+        let uid = devices::device_uid(device).map(|uid| uid.to_string());
+        let switched = uid.as_deref().is_some_and(|uid| self.settings.current_device() != Some(uid));
+        if let Some(uid) = &uid
+            && self.settings.switch_device(uid)
         {
             // Each device has its own curve, so undo does not reach across the switch, and
             // an A remembered on another device's curve means nothing here.
@@ -220,6 +241,13 @@ impl App {
             self.notice = None;
             self.selected = None;
             self.mark_changed();
+        }
+        if switched
+            && let Some(rule) = uid.as_deref().and_then(|uid| self.settings.rules.output(uid))
+            && self.settings.active_preset.as_deref() == Some(&rule.preset)
+        {
+            let text = format!("Loaded \u{201c}{}\u{201d} for {}", rule.preset, rule.name);
+            self.notify(text);
         }
 
         // The old tap must be gone before a new one mutes the system again.
@@ -232,10 +260,17 @@ impl App {
         // it runs off the UI thread and the window stays responsive.
         let (sender, receiver) = mpsc::channel();
         let state = self.settings.eq.clone();
+        let app_states: Vec<_> = apps.iter().map(|(app, _)| self.settings.app_state(app)).collect();
+        let taps = apps.clone();
         std::thread::spawn(move || {
-            let started = Engine::start(device, |rate| ChainParams::from_state(&state, rate))
+            let processes: Vec<_> = taps.iter().map(|(_, processes)| processes.clone()).collect();
+            let started = Engine::start(device, &processes, |rate| {
+                let apps = app_states.iter().map(|state| ChainParams::from_state(state, rate));
+                (ChainParams::from_state(&state, rate), apps.collect())
+            })
                 .map(|engine| Running {
                     engine,
+                    apps: taps,
                     device_rate,
                     device_name: devices::device_name(device).unwrap_or_else(|| "Output".into()),
                 });
@@ -245,6 +280,7 @@ impl App {
             receiver,
             device,
             rate: device_rate,
+            apps,
             since: Instant::now(),
         });
     }
@@ -355,6 +391,10 @@ impl App {
                 None => ChainParams::from_state(&self.settings.eq, rate),
             };
             self.unsent = !running.engine.send(params);
+            for (index, (app, _)) in running.apps.iter().enumerate() {
+                let params = ChainParams::from_state(&self.settings.app_state(app), rate);
+                self.unsent |= !running.engine.send_app(index, params);
+            }
         }
         if self.save_at.is_some_and(|t| Instant::now() >= t) {
             self.save();
@@ -778,6 +818,12 @@ impl eframe::App for App {
         }
         if let Some(open) = requests.sweep_panel {
             self.sweep_open = open;
+        }
+        self.rules_open |= requests.rules_panel;
+        if self.rules_open {
+            let current = self.settings.current_device().map(str::to_owned);
+            let (settings, choices) = (&mut self.settings, &mut self.rule_choices);
+            ui::rules::show(ui.ctx(), &mut self.rules_open, settings, choices, current.as_deref());
         }
         if let Some(request) = requests.ab {
             self.ab_request(request);
