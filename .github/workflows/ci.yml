@@ -44,3 +44,20 @@ jobs:
           codesign --verify --strict --verbose=2 target/EQ.app
           codesign --display --entitlements - target/EQ.app
           target/EQ.app/Contents/MacOS/eq --version
+
+      # What the installer and the updater do on the user's Mac: two builds re-signed there
+      # must share one designated requirement, which the audio permission is tied to.
+      - name: Check local re-signing
+        run: |
+          mkdir -p "$RUNNER_TEMP/a" "$RUNNER_TEMP/b"
+          ditto target/EQ.app "$RUNNER_TEMP/a/EQ.app"
+          ditto target/EQ.app "$RUNNER_TEMP/b/EQ.app"
+          sh scripts/local-sign.sh "$RUNNER_TEMP/a/EQ.app"
+          sh scripts/local-sign.sh "$RUNNER_TEMP/b/EQ.app"
+          a=$(codesign -d -r- "$RUNNER_TEMP/a/EQ.app" 2>&1 | grep '^designated')
+          b=$(codesign -d -r- "$RUNNER_TEMP/b/EQ.app" 2>&1 | grep '^designated')
+          echo "$a"
+          test "$a" = "$b"
+          echo "$a" | grep -q certificate
+          codesign --display --entitlements - "$RUNNER_TEMP/a/EQ.app" | grep -q audio-input
+          "$RUNNER_TEMP/a/EQ.app/Contents/MacOS/eq" --version

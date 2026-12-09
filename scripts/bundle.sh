@@ -10,6 +10,9 @@
 #                        the ticket stapled to the app.
 #   EQ_NOTARY_KEYCHAIN   keychain holding that profile, if not the default one.
 #   EQ_HARDENED_RUNTIME  0 signs without the hardened runtime.
+#   EQ_TIMESTAMP         0 leaves out the secure timestamp, as for a self-signed identity.
+#   EQ_BUILD             build number: compiled in, so the app updates itself from builds
+#                        above it (src/update.rs), and written as CFBundleVersion.
 set -eu
 cd "$(dirname "$0")/.."
 zip=${1:-}
@@ -28,6 +31,9 @@ app=target/EQ.app
 rm -rf "$app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp bundle/Info.plist "$app/Contents/Info.plist"
+if [ -n "${EQ_BUILD:-}" ]; then
+    /usr/libexec/PlistBuddy -c "Set :CFBundleVersion $EQ_BUILD" "$app/Contents/Info.plist"
+fi
 # macOS 26 and later draw the layered icon from Assets.car, which needs Xcode's actool;
 # earlier versions, and builds without Xcode, use the .icns.
 if xcrun --find actool >/dev/null 2>&1; then
@@ -40,6 +46,8 @@ else
     echo "actool not found: building with the flat icon only" >&2
 fi
 cp bundle/AppIcon.icns "$app/Contents/Resources/AppIcon.icns"
+# Run by the installer and the updater to re-sign new builds on the user's Mac.
+cp scripts/local-sign.sh "$app/Contents/Resources/local-sign.sh"
 lipo -create -output "$app/Contents/MacOS/eq" \
     target/aarch64-apple-darwin/release/eq \
     target/x86_64-apple-darwin/release/eq
@@ -51,7 +59,7 @@ set -- --force --sign "$identity"
 if [ "${EQ_HARDENED_RUNTIME:-1}" != 0 ]; then
     set -- "$@" --options runtime --entitlements bundle/EQ.entitlements
 fi
-if [ "$identity" != - ]; then
+if [ "$identity" != - ] && [ "${EQ_TIMESTAMP:-1}" != 0 ]; then
     set -- "$@" --timestamp
 fi
 codesign "$@" "$app"

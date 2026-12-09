@@ -17,6 +17,7 @@ use crate::state::{LoadProblem, MAX_BANDS, MAX_PRESET_NAME, Mode, Settings};
 use crate::ui::controls::{Level, Status};
 use crate::ui::presets::{self, Dialog, Outcome, PresetAction};
 use crate::ui::{self, AbRequest, AbView, View, listen, theme};
+use crate::update;
 use eframe::egui::{self, ViewportCommand};
 use objc2_core_audio::AudioObjectID;
 use std::path::Path;
@@ -934,6 +935,20 @@ impl App {
         self.unsent = true;
     }
 
+    /// Quits so a downloaded update can be swapped in and reopened, once nobody is using the
+    /// window: it is closed or behind another app, with no sheet, drag or sweep under way.
+    fn restart_for_update(&mut self, ctx: &egui::Context, pointer_down: bool) {
+        let busy = self.dialog.is_some()
+            || pointer_down
+            || self.settings.eq.sweep.enabled
+            || (!self.hidden && appkit::is_active());
+        if update::restart_pending() && !self.quitting && !busy {
+            self.quitting = true;
+            self.save();
+            ctx.send_viewport_cmd(ViewportCommand::Close);
+        }
+    }
+
     /// Writes the settings if they have changed. A failed save is retried later, and
     /// reported once rather than on every attempt.
     fn save(&mut self) {
@@ -988,6 +1003,7 @@ impl eframe::App for App {
         let pointer_down = !self.hidden && ctx.input(|i| i.pointer.any_down());
         self.run_commands(ctx, pointer_down);
         self.sync_menu(ctx);
+        self.restart_for_update(ctx, pointer_down);
         // A moving meter needs a steady frame rate. Otherwise only the device poll and the
         // timed messages need waking for: input and menu choices wake the app themselves.
         let sweep_active = self

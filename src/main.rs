@@ -15,6 +15,7 @@ mod smart;
 mod state;
 mod tray;
 mod ui;
+mod update;
 
 use audio::devices;
 use eframe::egui;
@@ -175,7 +176,10 @@ fn main() {
     let args: Vec<String> = std::env::args().collect();
     // Anything else, such as the -psn or -NS arguments macOS may pass, opens the window.
     match args.get(1).map(String::as_str) {
-        Some("--version" | "-V") => println!("eq {}", env!("CARGO_PKG_VERSION")),
+        Some("--version" | "-V") => match update::BUILD {
+            Some(build) => println!("eq {} (build {build})", env!("CARGO_PKG_VERSION")),
+            None => println!("eq {}", env!("CARGO_PKG_VERSION")),
+        },
         Some("--help" | "-h") => print!("{USAGE}"),
         Some("--status") => exit_with(status()),
         Some("--headless") => {
@@ -196,6 +200,7 @@ fn window() {
             return;
         }
     };
+    update::start();
     let (settings, problem) = Settings::load();
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()

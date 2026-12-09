@@ -120,17 +120,20 @@ output device and volume keys keep working as usual.
 
 ## Install
 
-1. Download `EQ.zip` from the
-   [latest release](https://github.com/dylenq/macos-parametric-eq/releases/latest) and unzip it.
-   Each release comes with `EQ.zip.sha256`; `shasum -a 256 EQ.zip` should print the same checksum.
-2. Move `EQ.app` to Applications and open it.
-3. The app is not notarized by Apple, so macOS blocks the first launch. Open
-   **System Settings > Privacy & Security**, scroll down, and click **Open Anyway**.
-4. Allow system audio capture when macOS asks. If you hear nothing, enable EQ under
-   **System Settings > Privacy & Security > Screen & System Audio Recording**.
+This fork installs with one command, and then updates itself:
 
-With [Homebrew](https://brew.sh), `brew install --cask dylenq/tap/eq` does steps 1 and 2
-for you. Steps 3 and 4 still apply.
+```sh
+curl -fsSL https://raw.githubusercontent.com/sanchitcop19/macos-parametric-eq/main/scripts/install.sh | sh
+```
+
+It puts the newest build in Applications and opens it. Allow system audio capture when
+macOS asks. If you hear nothing, enable EQ under
+**System Settings > Privacy & Security > Screen & System Audio Recording**.
+
+Every merge to `main` publishes a build release. A running EQ checks for a newer one a
+minute after it opens and every four hours, downloads it, and swaps it in once its window
+is closed or in the background; see `src/update.rs`. Turn on **Open at Login** in the EQ
+menu so it is always running, and so always current.
 
 Closing the window leaves EQ running in the menu bar. Quitting the app (⌘Q) restores
 normal audio immediately.
