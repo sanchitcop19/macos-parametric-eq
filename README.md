@@ -132,7 +132,8 @@ macOS asks. If you hear nothing, enable EQ under
 
 Every merge to `main` publishes a build release. A running EQ checks for a newer one a
 minute after it opens and every four hours, downloads it, and swaps it in once its window
-is closed or in the background; see `src/update.rs`. Turn on **Open at Login** in the EQ
+is closed or in the background; see `src/update.rs`. A copy built by hand and moved to
+Applications is replaced by the next build the same way. Turn on **Open at Login** in the EQ
 menu so it is always running, and so always current.
 
 Closing the window leaves EQ running in the menu bar. Quitting the app (⌘Q) restores

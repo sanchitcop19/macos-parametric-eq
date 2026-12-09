@@ -9,7 +9,8 @@
 //! `restart_pending`) and a small script swaps the bundles and opens the new one in the
 //! background.
 //!
-//! Builds without `EQ_BUILD`, such as `cargo run` or scripts/bundle.sh by hand, never update.
+//! Only a bundle in an Applications folder updates. One built by hand, without `EQ_BUILD`,
+//! counts as build 0, so the next release replaces it.
 
 use serde::Deserialize;
 use std::path::{Path, PathBuf};
@@ -40,10 +41,9 @@ pub fn restart_pending() -> bool {
 
 /// Starts checking for updates in the background, if this copy can update itself.
 pub fn start() {
-    let Some(current) = BUILD.and_then(|b| b.parse::<u64>().ok()) else {
-        return;
-    };
-    let Some(app) = running_bundle() else {
+    // A copy built by hand counts as build 0, so the first release replaces it.
+    let current = BUILD.and_then(|b| b.parse::<u64>().ok()).unwrap_or(0);
+    let Some(app) = running_bundle().filter(|app| installed(app)) else {
         return;
     };
     std::thread::Builder::new()
@@ -70,6 +70,11 @@ fn running_bundle() -> Option<PathBuf> {
     let exe = std::env::current_exe().ok()?.canonicalize().ok()?;
     let app = exe.parent()?.parent()?.parent()?;
     (app.extension()? == "app").then(|| app.to_path_buf())
+}
+
+/// Only a copy in an Applications folder updates itself, not one in target/ or a download.
+fn installed(app: &Path) -> bool {
+    app.parent().and_then(Path::file_name).is_some_and(|name| name == "Applications")
 }
 
 #[derive(Deserialize)]
@@ -217,6 +222,13 @@ mod tests {
     fn nothing_newer_means_no_update() {
         assert!(newest(JSON.as_bytes(), 12).unwrap().is_none());
         assert!(newest(b"[]", 0).unwrap().is_none());
+    }
+
+    #[test]
+    fn only_a_copy_in_applications_updates() {
+        assert!(installed(Path::new("/Applications/EQ.app")));
+        assert!(installed(Path::new("/Users/me/Applications/EQ.app")));
+        assert!(!installed(Path::new("/Users/me/eq/target/EQ.app")));
     }
 
     #[test]
