@@ -20,6 +20,8 @@ use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 const DEVICE_POLL: Duration = Duration::from_millis(500);
+/// How often loudness compensation reads the volume, so it follows the volume keys.
+const VOLUME_POLL: Duration = Duration::from_millis(250);
 /// Frame interval while the meter moves. Otherwise the window wakes at the device poll.
 const METER_FRAME: Duration = Duration::from_millis(50);
 const ACCENT_POLL: Duration = Duration::from_secs(1);
@@ -104,6 +106,9 @@ pub struct App {
     /// The last save failed and the user has been told.
     save_failed: bool,
     last_device_poll: Option<Instant>,
+    /// The output's volume, read every [`VOLUME_POLL`] while loudness compensation is on.
+    volume_db: Option<f32>,
+    last_volume_poll: Option<Instant>,
     output_db: f32,
     clipped_at: Option<Instant>,
     /// When the engine first started, cleared once any audio arrives through the tap.
@@ -157,6 +162,8 @@ impl App {
             save_at: None,
             save_failed: false,
             last_device_poll: None,
+            volume_db: None,
+            last_volume_poll: None,
             output_db: -120.0,
             clipped_at: None,
             waiting_for_audio: None,
@@ -266,11 +273,12 @@ impl App {
         let state = self.settings.eq.clone();
         let app_states: Vec<_> = apps.iter().map(|(app, _)| self.settings.app_state(app)).collect();
         let taps = apps.clone();
+        let (effects, volume_db) = (self.settings.effects, self.volume_db);
         std::thread::spawn(move || {
             let processes: Vec<_> = taps.iter().map(|(_, processes)| processes.clone()).collect();
             let started = Engine::start(device, &processes, |rate| {
-                let apps = app_states.iter().map(|state| ChainParams::from_state(state, rate));
-                (ChainParams::from_state(&state, rate), apps.collect())
+                let with_effects = |state| ChainParams::from_state(state, rate).with_effects(&effects, volume_db, rate);
+                (with_effects(&state), app_states.iter().map(with_effects).collect())
             })
                 .map(|engine| Running {
                     engine,
@@ -409,16 +417,38 @@ impl App {
             let params = match &self.ab {
                 Some(ab) => ab.params(&self.settings.eq, rate),
                 None => ChainParams::from_state(&self.settings.eq, rate),
-            };
+            }
+            .with_effects(&self.settings.effects, self.volume_db, rate);
             self.unsent = !running.engine.send(params);
             for (index, (app, _)) in running.apps.iter().enumerate() {
-                let params = ChainParams::from_state(&self.settings.app_state(app), rate);
+                let params = ChainParams::from_state(&self.settings.app_state(app), rate)
+                    .with_effects(&self.settings.effects, self.volume_db, rate);
                 self.unsent |= !running.engine.send_app(index, params);
             }
         }
         if self.save_at.is_some_and(|t| Instant::now() >= t) {
             self.save();
         }
+    }
+
+    /// Follows the output's volume while loudness compensation needs it.
+    fn read_volume(&mut self) {
+        if !self.settings.effects.loudness {
+            self.volume_db = None;
+            self.last_volume_poll = None;
+            return;
+        }
+        if self.last_volume_poll.is_some_and(|t| t.elapsed() < VOLUME_POLL) {
+            return;
+        }
+        self.last_volume_poll = Some(Instant::now());
+        let volume = devices::default_output_device().and_then(devices::volume_db);
+        // Only a change big enough to move the filters is sent.
+        let lift = |v: Option<f32>| v.map(crate::dsp::effects::loudness_db);
+        if lift(volume) != lift(self.volume_db) {
+            self.unsent = true;
+        }
+        self.volume_db = volume;
     }
 
     fn mark_changed(&mut self) {
@@ -741,6 +771,7 @@ impl eframe::App for App {
         let dt = self.last_frame.elapsed().as_secs_f32();
         self.last_frame = Instant::now();
         self.follow_output_device();
+        self.read_volume();
         self.read_meters(dt);
         self.read_spectrum(dt);
 
@@ -772,7 +803,8 @@ impl eframe::App for App {
         let spectrum_falling = self.spectrum.levels().iter().any(|&db| db > spectrum::FLOOR_DB);
         let meter_moving =
             !self.hidden && (self.output_db > METER_FLOOR_DB || sweep_active || spectrum_falling);
-        ctx.request_repaint_after(if meter_moving { METER_FRAME } else { DEVICE_POLL });
+        let idle = if self.settings.effects.loudness { VOLUME_POLL } else { DEVICE_POLL };
+        ctx.request_repaint_after(if meter_moving { METER_FRAME } else { idle });
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
@@ -818,6 +850,7 @@ impl eframe::App for App {
             sweep,
             sweep_open: self.sweep_open,
             sweep_ready: self.running.is_some(),
+            volume_db: self.volume_db,
             ab: self.ab.as_ref().map(|ab| AbView {
                 hearing_a: ab.hearing_a,
                 trims: ab.trims(&self.settings.eq, self.sample_rate()),

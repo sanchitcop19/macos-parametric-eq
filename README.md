@@ -71,6 +71,10 @@ output device and volume keys keep working as usual.
   already have: a name in use gets a number.
 - **Stays in the menu bar.** Close the window and the EQ keeps running. Switch presets or
   bypass it from the menu bar item, and optionally open it at login.
+- **Headphone crossfeed.** Off, Light, Medium or Strong (bs2b): each ear hears a little of
+  the other channel, as with speakers, so hard-panned mixes are less tiring on headphones.
+- **Loudness compensation.** Lifts bass and a little treble as you turn the system volume
+  down, so music keeps its body at low levels, and stays flat near full volume.
 - **Clip protection.** A limiter turns the output down for a moment when boosts would
   push it past full scale, so it never distorts. On by default, with a checkbox under the
   band list.

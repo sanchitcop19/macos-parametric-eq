@@ -531,6 +531,9 @@ pub struct Settings {
     /// Whether the curve shows a live spectrum of what plays.
     #[serde(default = "enabled")]
     pub show_spectrum: bool,
+    /// Crossfeed and loudness compensation, which apply whatever curve is playing.
+    #[serde(default)]
+    pub effects: crate::dsp::effects::Effects,
 }
 
 /// Most marks kept for one output.
@@ -574,6 +577,7 @@ impl Default for Settings {
             marks: BTreeMap::new(),
             rules: Rules::default(),
             show_spectrum: true,
+            effects: Default::default(),
         }
     }
 }

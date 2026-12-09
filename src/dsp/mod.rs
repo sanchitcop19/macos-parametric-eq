@@ -1,5 +1,7 @@
 pub mod biquad;
 pub mod chain;
+pub mod crossfeed;
+pub mod effects;
 pub mod graphic;
 pub mod response;
 pub mod spectrum;

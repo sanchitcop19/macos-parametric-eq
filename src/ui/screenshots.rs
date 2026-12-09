@@ -104,6 +104,7 @@ fn render(look: Theme, (mut settings, mut selected, sweep, reference): Scene) ->
                 sweep,
                 sweep_open: false,
                 sweep_ready: true,
+                volume_db: None,
                 ab: reference.as_ref().map(|reference| AbView {
                     hearing_a: false,
                     trims: crate::ab::Ab::new(reference).trims(&settings.eq, 48_000.0),
