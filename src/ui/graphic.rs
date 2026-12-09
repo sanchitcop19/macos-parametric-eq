@@ -2,8 +2,24 @@ use super::theme::{self, CAPTION};
 use super::{format_freq, format_gain, short_freq};
 use crate::state::{Graphic, SLIDER_MAX_DB};
 use eframe::egui::{
-    Align, Align2, FontId, Label, Layout, RichText, ScrollArea, Sense, Slider, Ui, vec2,
+    Align, Align2, Color32, FontId, Label, Layout, Rect, RichText, ScrollArea, Sense, Shape,
+    Slider, Ui, pos2, vec2,
 };
+
+/// A bar in `color` along a vertical slider's rail, from 0 dB to `gain`, so boosts and cuts
+/// read at a glance. Follows egui's rail: centred, inset by the handle's radius.
+fn level_fill(rect: Rect, gain: f32, color: Color32) -> Shape {
+    if gain == 0.0 {
+        return Shape::Noop;
+    }
+    let radius = rect.width() / 2.5;
+    let (top, bottom) = (rect.top() + radius, rect.bottom() - radius);
+    let y = |db: f32| bottom + (top - bottom) * ((db + SLIDER_MAX_DB) / (2.0 * SLIDER_MAX_DB));
+    let (a, b) = (y(0.0), y(gain.clamp(-SLIDER_MAX_DB, SLIDER_MAX_DB)));
+    let x = rect.center().x;
+    let bar = Rect::from_min_max(pos2(x - 2.0, a.min(b)), pos2(x + 2.0, a.max(b)));
+    Shape::rect_filled(bar, 2.0, color)
+}
 
 /// Narrowest a slider column gets before the row scrolls instead.
 const MIN_COLUMN: f32 = 30.0;
@@ -63,7 +79,7 @@ pub fn sliders(ui: &mut Ui, graphic: &mut Graphic) {
                                     Label::new(
                                         RichText::new(format_gain(*gain).replace(" dB", ""))
                                             .size(CAPTION)
-                                            .color(p.secondary),
+                                            .color(if *gain == 0.0 { p.secondary } else { p.label }),
                                     ),
                                 );
                             }
@@ -71,6 +87,9 @@ pub fn sliders(ui: &mut Ui, graphic: &mut Graphic) {
                             // egui puts a vertical slider at the left of its space, so it is
                             // indented to sit in the middle of the column, under its labels.
                             let thickness = ui.spacing().interact_size.y;
+                            // Reserved now, drawn once the slider's place is known, so the
+                            // fill sits under its handle.
+                            let fill_slot = ui.painter().add(Shape::Noop);
                             let slider = ui
                                 .horizontal(|ui| {
                                     ui.add_space(((column - thickness) / 2.0).max(0.0));
@@ -86,6 +105,7 @@ pub fn sliders(ui: &mut Ui, graphic: &mut Graphic) {
                             if slider.double_clicked() {
                                 *gain = 0.0;
                             }
+                            ui.painter().set(fill_slot, level_fill(slider.rect, *gain, p.accent));
                             if slider.hovered() || slider.dragged() || slider.has_focus() {
                                 touched = Some(index);
                             }

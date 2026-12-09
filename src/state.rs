@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
-pub const MAX_BANDS: usize = 16;
+pub const MAX_BANDS: usize = 32;
 pub const MIN_FREQ: f32 = 20.0;
 pub const MAX_FREQ: f32 = 20_000.0;
 pub const MIN_Q: f32 = 0.1;
