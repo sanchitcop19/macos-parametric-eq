@@ -1,7 +1,7 @@
 use crate::dsp::graphic;
 use crate::rules::Rules;
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
@@ -534,6 +534,13 @@ pub struct Settings {
     /// Crossfeed and loudness compensation, which apply whatever curve is playing.
     #[serde(default)]
     pub effects: crate::dsp::effects::Effects,
+    /// Outputs, by UID, already checked against the headphone list, so a correction is
+    /// put on a pair of headphones once, the first time it is used, and never again.
+    #[serde(default)]
+    headphones_checked: BTreeSet<String>,
+    /// Smart EQ, and what it has learned about the music played.
+    #[serde(default)]
+    pub smart: crate::smart::SmartSettings,
 }
 
 /// Most marks kept for one output.
@@ -578,6 +585,8 @@ impl Default for Settings {
             rules: Rules::default(),
             show_spectrum: true,
             effects: Default::default(),
+            headphones_checked: BTreeSet::new(),
+            smart: Default::default(),
         }
     }
 }
@@ -750,6 +759,27 @@ impl Settings {
     /// UID of the output device the equalizer currently belongs to.
     pub fn current_device(&self) -> Option<&str> {
         self.current_device.as_deref()
+    }
+
+    /// Whether switching to output `uid` would give it a curve it never had: it is not the
+    /// output in use and has not kept one of its own.
+    pub fn is_new_output(&self, uid: &str) -> bool {
+        self.current_device.as_deref().is_some_and(|current| current != uid) && !self.devices.contains_key(uid)
+    }
+
+    /// Whether the current output may get a headphone correction on its own: each output
+    /// once, the first time it is checked, while each output keeps its own curve. Marks it
+    /// checked.
+    pub fn first_check_of_output(&mut self) -> bool {
+        let Some(uid) = self.current_device.clone() else {
+            return false;
+        };
+        self.headphones_checked.insert(uid) && self.per_device
+    }
+
+    /// Nothing shapes the sound: the editor is flat, and bass and treble are off.
+    pub fn is_flat(&self) -> bool {
+        !self.eq.can_reset() && self.eq.bass_db == 0.0 && self.eq.treble_db == 0.0
     }
 
     /// Gives every user preset a usable name, distinct from the built-in ones and from
@@ -1409,5 +1439,27 @@ mod tests {
         settings.eq.preamp_db = -6.0;
         assert!(!settings.switch_device("speakers"));
         assert_eq!(settings.eq.preamp_db, -6.0);
+    }
+
+    #[test]
+    fn an_output_is_offered_a_headphone_correction_once() {
+        let mut settings = Settings::default();
+        assert!(settings.is_flat());
+        assert!(!settings.first_check_of_output(), "no output yet");
+        // The first output EQ sees is not new: it may have the curve the user set up.
+        assert!(!settings.is_new_output("speakers"));
+        settings.switch_device("speakers");
+        assert!(settings.first_check_of_output());
+        assert!(!settings.first_check_of_output(), "only the first time");
+        assert!(settings.is_new_output("momentum"));
+        settings.switch_device("momentum");
+        assert!(settings.first_check_of_output());
+        // An output that has kept a curve of its own is not new.
+        assert!(!settings.is_new_output("speakers"));
+        settings.eq.bass_db = 3.0;
+        assert!(!settings.is_flat());
+        // And it is remembered across launches.
+        let loaded = Settings::parse(&serde_json::to_vec(&settings).unwrap()).unwrap();
+        assert_eq!(loaded.headphones_checked, settings.headphones_checked);
     }
 }

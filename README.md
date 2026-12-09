@@ -66,6 +66,18 @@ output device and volume keys keep working as usual.
 - **Presets that load with an output.** Choose a preset for an output in **Apps &
   Outputs**, and it loads whenever that output is chosen, such as when your headphones
   connect. It wins over the curve the output kept last time.
+- **Headphone correction built in.** Choose your model under **Presets > Headphone
+  Correction…** from about 6,000 headphones and earphones measured for
+  [AutoEq](https://github.com/jaakkopasanen/AutoEq), and EQ brings it to the Harman target.
+  Plug in or pair a pair EQ recognizes by name, such as MOMENTUM 4, and its correction is
+  put on that output by itself the first time, never over a curve you already set up.
+- **Smart EQ for each song.** **Equalizer > Smart EQ & Compare…** (⌘K) listens to each
+  song and nudges its bass, mids and treble part of the way towards the average of what
+  you play, at most 3 dB and gliding slowly. It is an estimate from the music, not a
+  measurement. **Heavy & Prog Tuning** adds a starting point for dense guitar music.
+- **Compare by ear.** The same window plays your sound against the original, or smart EQ
+  against none, at matched loudness: press Space to switch. A five-round blind test plays
+  the two as X and Y in a random order and tells you which you preferred.
 - **AutoEq import.** Load a headphone correction from [AutoEq](https://autoeq.app), or any
   Equalizer APO `ParametricEQ.txt` file, as a preset. Importing never replaces a preset you
   already have: a name in use gets a number.
@@ -146,7 +158,10 @@ normal audio immediately.
 | Give an app its own preset | **Apps & Outputs > Add app…**, then choose its preset |
 | Load a preset when headphones connect | **Apps & Outputs > Add output…**, then choose its preset |
 | Import an AutoEq file | **Presets > Import…**, or drop the `.txt` file on the window |
+| Correct your headphones | **Presets > Headphone Correction…**, then type the model |
 | Use your curve in another equalizer | **Presets > Export…** |
+| Balance each song automatically | **Equalizer > Smart EQ & Compare…** (⌘K), tick **Balance each song** |
+| Hear your EQ against the original | ⌘K, then Space to switch, or **Blind Test** |
 | Keep EQ running out of sight | Close the window; reopen it from the menu bar item or the Dock |
 | Start EQ when you log in | **EQ > Open at Login** |
 

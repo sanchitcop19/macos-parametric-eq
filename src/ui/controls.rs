@@ -459,6 +459,13 @@ fn buttons(ui: &mut Ui, state: &mut EqState, selected: &mut Option<usize>, reque
 /// Set A, then switch between it and the current settings at matched loudness.
 fn ab_controls(ui: &mut Ui, ab: Option<&AbView>, requests: &mut Requests) {
     let p = &theme::palette(ui);
+    if ui
+        .button("Smart & Compare")
+        .on_hover_text("Smart EQ for each song, and your sound against the original at matched volume, plainly or blind (\u{2318}K)")
+        .clicked()
+    {
+        requests.listen = true;
+    }
     let Some(ab) = ab else {
         if ui
             .button("Set A")

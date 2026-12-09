@@ -25,6 +25,12 @@ pub enum Command {
     SetAbReference,
     /// Switch between A and the current settings.
     ToggleAb,
+    /// Balance each song as it plays.
+    ToggleSmart,
+    /// Add the heavy & prog tuning.
+    ToggleHeavy,
+    /// Open the Smart EQ & Compare window.
+    OpenListen,
 }
 
 /// Menu item id of the preset at an index: "preset:3".
@@ -32,7 +38,7 @@ const PRESET_ID: &str = "preset:";
 
 impl Command {
     /// Every command with a fixed menu item. Presets get theirs as they are created.
-    const FIXED: [Command; 21] = [
+    const FIXED: [Command; 25] = [
         Command::Undo,
         Command::Redo,
         Command::ToggleBypass,
@@ -49,10 +55,14 @@ impl Command {
         Command::Preset(PresetAction::Delete),
         Command::Preset(PresetAction::Import),
         Command::Preset(PresetAction::Export),
+        Command::Preset(PresetAction::Headphones),
         Command::ShowWindow,
         Command::ToggleLogin,
         Command::SetAbReference,
         Command::ToggleAb,
+        Command::ToggleSmart,
+        Command::ToggleHeavy,
+        Command::OpenListen,
         Command::Quit,
     ];
 
@@ -79,11 +89,15 @@ impl Command {
             Command::Preset(PresetAction::DeleteAt(index)) => format!("delete-preset:{index}"),
             Command::Preset(PresetAction::Import) => "import-preset".into(),
             Command::Preset(PresetAction::Export) => "export-preset".into(),
+            Command::Preset(PresetAction::Headphones) => "headphones".into(),
             Command::ShowWindow => "show".into(),
             Command::ToggleLogin => "login".into(),
             Command::Quit => "quit".into(),
             Command::SetAbReference => "set-a".into(),
             Command::ToggleAb => "compare-ab".into(),
+            Command::ToggleSmart => "smart".into(),
+            Command::ToggleHeavy => "heavy".into(),
+            Command::OpenListen => "listen".into(),
         }
     }
 
@@ -116,6 +130,8 @@ pub struct MenuState {
     pub open_at_login: bool,
     /// A is set, so A/B can be switched.
     pub can_compare: bool,
+    pub smart: bool,
+    pub heavy: bool,
 }
 
 /// One checkable menu item per preset, with a separator after the built-in presets and
@@ -180,6 +196,8 @@ pub struct AppMenu {
     per_device: CheckMenuItem,
     presets: Submenu,
     compare: MenuItem,
+    smart: CheckMenuItem,
+    heavy: CheckMenuItem,
     preset_items: PresetItems,
     open_at_login: CheckMenuItem,
     /// Absent only if the menu bar item could not be created.
@@ -191,6 +209,15 @@ pub struct AppMenu {
     shown: Option<MenuState>,
     /// A chosen check item flips its own mark, which may no longer match `shown`.
     stale: bool,
+}
+
+/// Smart EQ's switch, in both the menu bar and the menu bar item.
+pub fn smart_item() -> CheckMenuItem {
+    CheckMenuItem::with_id(Command::ToggleSmart.id(), "Smart EQ: Balance Each Song", true, false, None)
+}
+
+pub fn heavy_item() -> CheckMenuItem {
+    CheckMenuItem::with_id(Command::ToggleHeavy.id(), "Heavy & Prog Tuning", true, false, None)
 }
 
 fn command_key(code: Code) -> Option<Accelerator> {
@@ -222,6 +249,9 @@ impl AppMenu {
             "Compare A/B",
             Some(Accelerator::new(Modifiers::META | Modifiers::ALT, Code::KeyB)),
         );
+        let smart = smart_item();
+        let heavy = heavy_item();
+        let listen = item(Command::OpenListen, "Smart EQ & Compare…", command_key(Code::KeyK));
         let mode = |mode: Mode, text: &str, key: Code| {
             CheckMenuItem::with_id(Command::SetMode(mode).id(), text, true, false, command_key(key))
         };
@@ -252,6 +282,7 @@ impl AppMenu {
         let delete_preset = item(Command::Preset(PresetAction::Delete), "Delete Preset…", None);
         let import_preset = item(Command::Preset(PresetAction::Import), "Import…", None);
         let export_preset = item(Command::Preset(PresetAction::Export), "Export…", None);
+        let headphones = item(Command::Preset(PresetAction::Headphones), "Headphone Correction…", None);
         let open_at_login =
             CheckMenuItem::with_id(Command::ToggleLogin.id(), "Open at Login", true, false, None);
         // A custom Quit so settings are saved and audio is restored before exiting.
@@ -283,6 +314,10 @@ impl AppMenu {
                 &set_a,
                 &compare,
                 &separator(),
+                &listen,
+                &smart,
+                &heavy,
+                &separator(),
                 &parametric,
                 &graphic,
                 &separator(),
@@ -304,6 +339,7 @@ impl AppMenu {
                 &rename_preset,
                 &delete_preset,
                 &separator(),
+                &headphones,
                 &import_preset,
                 &export_preset,
             ],
@@ -346,6 +382,8 @@ impl AppMenu {
             per_device,
             presets,
             compare,
+            smart,
+            heavy,
             preset_items: PresetItems::default(),
             open_at_login,
             tray: Tray::install()
@@ -392,6 +430,8 @@ impl AppMenu {
         self.preset_items.check(state.active_preset);
         self.open_at_login.set_checked(state.open_at_login);
         self.compare.set_enabled(state.can_compare);
+        self.smart.set_checked(state.smart);
+        self.heavy.set_checked(state.heavy);
         self.save_preset.set_enabled(state.can_save_preset);
         self.rename_preset.set_enabled(state.can_change_preset);
         self.delete_preset.set_enabled(state.can_change_preset);

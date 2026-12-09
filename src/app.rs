@@ -6,14 +6,17 @@ use crate::dsp::chain::ChainParams;
 use crate::dsp::spectrum::{self, Spectrum};
 use crate::history::History;
 use crate::export;
+use crate::headphones::{self, Headphone};
 use crate::import;
 use crate::login;
 use crate::menu::{AppMenu, Command, MenuState};
+use crate::compare::{Against, Compare};
 use crate::rules;
-use crate::state::{LoadProblem, MAX_BANDS, Mode, Settings};
+use crate::smart::{self, Smart};
+use crate::state::{LoadProblem, MAX_BANDS, MAX_PRESET_NAME, Mode, Settings};
 use crate::ui::controls::{Level, Status};
 use crate::ui::presets::{self, Dialog, Outcome, PresetAction};
-use crate::ui::{self, AbRequest, AbView, View, theme};
+use crate::ui::{self, AbRequest, AbView, View, listen, theme};
 use eframe::egui::{self, ViewportCommand};
 use objc2_core_audio::AudioObjectID;
 use std::path::Path;
@@ -27,6 +30,8 @@ const VOLUME_POLL: Duration = Duration::from_millis(250);
 const METER_FRAME: Duration = Duration::from_millis(50);
 const ACCENT_POLL: Duration = Duration::from_secs(1);
 const SAVE_DELAY: Duration = Duration::from_secs(1);
+/// How often what smart EQ learns about your music is written out while it plays.
+const LIBRARY_SAVE: Duration = Duration::from_secs(60);
 /// After a failed save, when to try again.
 const SAVE_RETRY: Duration = Duration::from_secs(10);
 /// Pauses before retrying an output that would not start: the first, doubling to the last.
@@ -138,6 +143,15 @@ pub struct App {
     rule_choices: ui::rules::Choices,
     /// The live spectrum drawn behind the curve.
     spectrum: Spectrum,
+    /// The headphone picker is open, with this in its search field.
+    headphone_search: Option<String>,
+    /// Smart EQ following the song playing.
+    smart: Smart,
+    /// When what smart EQ learned was last written out.
+    library_saved_at: Instant,
+    /// The Smart EQ & Compare window is open, with this comparison. Closed, you hear your
+    /// own sound.
+    listen: Option<Compare>,
 }
 
 impl App {
@@ -178,6 +192,10 @@ impl App {
             rules_open: false,
             rule_choices: ui::rules::Choices::default(),
             spectrum: Spectrum::default(),
+            headphone_search: None,
+            smart: Smart::default(),
+            library_saved_at: Instant::now(),
+            listen: None,
             menu: AppMenu::install(ctx)
                 .inspect_err(|error| eprintln!("could not build the menu bar: {error}"))
                 .ok(),
@@ -243,6 +261,7 @@ impl App {
 
         let uid = devices::device_uid(device).map(|uid| uid.to_string());
         let switched = uid.as_deref().is_some_and(|uid| self.settings.current_device() != Some(uid));
+        let new_output = uid.as_ref().is_some_and(|uid| self.settings.is_new_output(uid));
         if let Some(uid) = &uid
             && self.settings.switch_device(uid)
         {
@@ -260,6 +279,23 @@ impl App {
         {
             let text = format!("Loaded \u{201c}{}\u{201d} for {}", rule.preset, rule.name);
             self.notify(text);
+        }
+        // Headphones used for the first time get their correction, if they are in the list.
+        // A curve someone already set up is never replaced: only a new output, which would
+        // otherwise inherit the last one's curve, or a flat one gets it, and never one with
+        // a preset chosen for it.
+        let has_rule = uid.as_deref().is_some_and(|uid| self.settings.rules.output(uid).is_some());
+        if self.settings.first_check_of_output() {
+            self.mark_changed();
+            if !has_rule
+                && (new_output || self.settings.is_flat())
+                && let Some(headphone) =
+                    devices::device_name(device).and_then(|name| headphones::match_device(&name))
+            {
+                let before = self.settings.clone();
+                self.use_headphone(headphone);
+                self.finish_edits(&before, false);
+            }
         }
 
         // The old tap must be gone before a new one mutes the system again.
@@ -375,6 +411,29 @@ impl App {
         }
     }
 
+    /// Feeds what the engine measured to smart EQ, and moves its filters along.
+    fn follow_music(&mut self, dt: f32) {
+        let Some(running) = &mut self.running else {
+            return;
+        };
+        let settings = &mut self.settings.smart;
+        let mut heard = false;
+        while let Ok(reading) = running.engine.readings.pop() {
+            if settings.enabled {
+                self.smart.hear(&reading, &mut settings.library);
+                heard = true;
+            }
+        }
+        if self.smart.glide(settings, dt.min(1.0)) {
+            self.unsent = true;
+        }
+        // What it learns is saved now and then, not with every reading.
+        if heard && self.library_saved_at.elapsed() >= LIBRARY_SAVE {
+            self.library_saved_at = Instant::now();
+            self.save_at.get_or_insert(Instant::now() + SAVE_DELAY);
+        }
+    }
+
     fn status(&self) -> Status {
         if let Some(notice) = &self.notice
             && notice.shown.elapsed() < notice.hold
@@ -415,11 +474,19 @@ impl App {
             && let Some(running) = &mut self.running
         {
             let rate = running.engine.sample_rate;
-            let params = match &self.ab {
+            let without_smart = match &self.ab {
                 Some(ab) => ab.params(&self.settings.eq, rate),
                 None => ChainParams::from_state(&self.settings.eq, rate),
             }
             .with_effects(&self.settings.effects, self.volume_db, rate);
+            // Smart EQ stays in the chain while it glides back to flat after being turned off.
+            let mut params = without_smart;
+            if self.settings.smart.active() || self.smart.gains != [0.0; smart::FILTERS] {
+                params = params.with_smart(&self.smart.gains, rate);
+            }
+            if let Some(compare) = &self.listen {
+                params = compare.params(&self.settings.eq, params, without_smart, rate);
+            }
             self.unsent = !running.engine.send(params);
             for (index, (app, _)) in running.apps.iter().enumerate() {
                 let params = ChainParams::from_state(&self.settings.app_state(app), rate)
@@ -491,6 +558,15 @@ impl App {
             PresetAction::Delete => self.dialog = own.and_then(|i| Dialog::delete(&self.settings, i)),
             PresetAction::RenameAt(index) => self.dialog = Dialog::rename(&self.settings, index),
             PresetAction::DeleteAt(index) => self.dialog = Dialog::delete(&self.settings, index),
+            PresetAction::Headphones => {
+                // Starts from the output in use, when it is a headphone in the list.
+                let guess = self
+                    .running
+                    .as_ref()
+                    .and_then(|r| headphones::match_device(&r.device_name))
+                    .map(|h| h.name.to_owned());
+                self.headphone_search = Some(guess.unwrap_or_default());
+            }
             PresetAction::Import => {
                 let file = rfd::FileDialog::new()
                     .set_title("Import an AutoEq or Equalizer APO file")
@@ -522,6 +598,32 @@ impl App {
                 self.notify(format!("Exported “{file}”"));
             }
             Err(error) => self.notify_for(format!("Could not export: {error}"), WARNING_HOLD),
+        }
+    }
+
+    /// Puts a headphone's correction on the current output, as a preset named after it.
+    /// Choosing the same headphone again applies that preset rather than adding another.
+    fn use_headphone(&mut self, headphone: &Headphone) {
+        let curve = headphone.curve();
+        let name: String = headphone.name.chars().take(MAX_PRESET_NAME).collect();
+        let name = name.trim().to_owned();
+        self.history.commit();
+        let existing = self.settings.all_presets().position(|p| {
+            p.name == name && p.curve.bands == curve.bands && p.curve.preamp_db == curve.preamp_db
+        });
+        let result = match existing {
+            Some(index) => {
+                self.settings.apply_preset(index);
+                Ok(name.clone())
+            }
+            None => self.settings.import_preset(&name, &curve),
+        };
+        match result {
+            Ok(name) => {
+                self.selected = None;
+                self.undoable = Some(format!("Using the {name} correction"));
+            }
+            Err(error) => self.notify(format!("Could not use {name}: {error}")),
         }
     }
 
@@ -676,6 +778,12 @@ impl App {
                 }
                 Command::SetAbReference => self.ab_request(AbRequest::Set),
                 Command::ToggleAb => self.ab_request(AbRequest::Toggle),
+                Command::ToggleSmart => self.toggle_smart(),
+                Command::ToggleHeavy => self.toggle_heavy(),
+                Command::OpenListen => {
+                    self.show_window(ctx);
+                    self.listen.get_or_insert_with(|| Compare::new(Against::Original));
+                }
                 Command::Undo | Command::Redo => {}
             }
         }
@@ -744,7 +852,69 @@ impl App {
             can_change_preset: own.is_some(),
             open_at_login: self.open_at_login,
             can_compare: self.ab.is_some(),
+            smart: self.settings.smart.enabled,
+            heavy: self.settings.smart.heavy,
         });
+    }
+
+    fn toggle_smart(&mut self) {
+        let smart = &mut self.settings.smart;
+        smart.enabled = !smart.enabled;
+        let text = match (smart.enabled, smart.library.seconds < 60.0) {
+            (true, true) => "Smart EQ on. It starts balancing after a minute of music",
+            (true, false) => "Smart EQ on: each song is balanced towards your usual sound",
+            (false, _) => "Smart EQ off",
+        };
+        self.notify(text);
+    }
+
+    fn toggle_heavy(&mut self) {
+        let heavy = !self.settings.smart.heavy;
+        self.settings.smart.heavy = heavy;
+        self.notify(if heavy {
+            "Heavy & prog tuning on: more kick, less mud and harshness"
+        } else {
+            "Heavy & prog tuning off"
+        });
+    }
+
+    /// Acts on what was asked in the Smart EQ & Compare window.
+    fn listen_action(&mut self, action: listen::Action) {
+        use listen::Action;
+        match action {
+            Action::ToggleSmart => self.toggle_smart(),
+            Action::ToggleHeavy => self.toggle_heavy(),
+            Action::Close => self.listen = None,
+            _ => {
+                let Some(compare) = &mut self.listen else {
+                    return;
+                };
+                match action {
+                    Action::Against(against) => *compare = Compare::new(against),
+                    Action::HearOther(other) => compare.hearing_other = other,
+                    Action::StartBlind => {
+                        let seed = std::time::SystemTime::now()
+                            .duration_since(std::time::UNIX_EPOCH)
+                            .map_or(1, |d| d.as_nanos() as u64);
+                        compare.start_blind(seed);
+                    }
+                    Action::HearX(x) => {
+                        if let Some(blind) = &mut compare.blind {
+                            blind.hearing_x = x;
+                        }
+                    }
+                    Action::Pick(x) => {
+                        if let Some(blind) = &mut compare.blind {
+                            blind.pick(x);
+                        }
+                    }
+                    Action::EndBlind => compare.blind = None,
+                    Action::ToggleSmart | Action::ToggleHeavy | Action::Close => {}
+                }
+            }
+        }
+        // The engine plays the side now chosen, at its matched level.
+        self.unsent = true;
     }
 
     fn ab_request(&mut self, request: AbRequest) {
@@ -797,6 +967,7 @@ impl eframe::App for App {
         self.read_volume();
         self.read_meters(dt);
         self.read_spectrum(dt);
+        self.follow_music(dt);
 
         if self.hidden {
             if !appkit::is_active() {
@@ -910,6 +1081,31 @@ impl eframe::App for App {
         }
         if let Some(on) = requests.spectrum {
             self.settings.show_spectrum = on;
+        }
+        if requests.listen {
+            self.listen.get_or_insert_with(|| Compare::new(Against::Original));
+            self.unsent = true;
+        }
+        let actions = self.listen.as_ref().map(|compare| {
+            let view = listen::ListenView {
+                smart: &self.settings.smart,
+                gains: self.smart.gains,
+                compare,
+            };
+            listen::show(ui.ctx(), &view)
+        });
+        for action in actions.unwrap_or_default() {
+            self.listen_action(action);
+        }
+        if let Some(query) = &mut self.headphone_search {
+            match ui::headphones::show(ui.ctx(), query) {
+                ui::headphones::Picked::Nothing => {}
+                ui::headphones::Picked::Closed => self.headphone_search = None,
+                ui::headphones::Picked::Use(headphone) => {
+                    self.headphone_search = None;
+                    self.use_headphone(headphone);
+                }
+            }
         }
         if let Some(dialog) = &mut self.dialog
             && let Some(outcome) = dialog.show(ui.ctx(), &mut self.settings)

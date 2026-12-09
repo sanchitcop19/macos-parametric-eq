@@ -20,6 +20,8 @@ pub enum PresetAction {
     Import,
     /// Write the current sound as an Equalizer APO file.
     Export,
+    /// Choose a headphone model and use its correction.
+    Headphones,
 }
 
 /// The active preset, if it is one of the user's own and so can be changed.
@@ -92,6 +94,7 @@ pub fn picker(ui: &mut Ui, settings: &Settings) -> Option<PresetAction> {
             item(ui, own.is_some(), "Rename…", PresetAction::Rename);
             item(ui, own.is_some(), "Delete…", PresetAction::Delete);
             ui.separator();
+            item(ui, true, "Headphone Correction…", PresetAction::Headphones);
             item(ui, true, "Import…", PresetAction::Import);
             item(ui, true, "Export…", PresetAction::Export);
         })
