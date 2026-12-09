@@ -3,6 +3,7 @@ use crate::appkit;
 use crate::audio::devices;
 use crate::audio::engine::Engine;
 use crate::dsp::chain::ChainParams;
+use crate::dsp::spectrum::{self, Spectrum};
 use crate::history::History;
 use crate::import;
 use crate::login;
@@ -129,6 +130,8 @@ pub struct App {
     /// Whether the Apps & Outputs panel is open, and what it offers to add.
     rules_open: bool,
     rule_choices: ui::rules::Choices,
+    /// The live spectrum drawn behind the curve.
+    spectrum: Spectrum,
 }
 
 impl App {
@@ -166,6 +169,7 @@ impl App {
             processes: devices::Processes::default(),
             rules_open: false,
             rule_choices: ui::rules::Choices::default(),
+            spectrum: Spectrum::default(),
             menu: AppMenu::install(ctx)
                 .inspect_err(|error| eprintln!("could not build the menu bar: {error}"))
                 .ok(),
@@ -344,6 +348,22 @@ impl App {
             self.clipped_at = Some(Instant::now());
         }
         self.output_db = self.output_db.max(20.0 * output.max(1e-6).log10());
+    }
+
+    /// Analyses what played since the last frame, while the window shows the spectrum.
+    /// Otherwise the audio thread stops queueing it.
+    fn read_spectrum(&mut self, dt: f32) {
+        let on = !self.hidden && self.settings.show_spectrum;
+        let Some(running) = &mut self.running else {
+            return;
+        };
+        running.engine.meters.show_spectrum(on);
+        if on {
+            let rate = running.engine.sample_rate;
+            self.spectrum.update(&mut running.engine.spectrum, rate, dt);
+        } else {
+            self.spectrum.discard(&mut running.engine.spectrum);
+        }
     }
 
     fn status(&self) -> Status {
@@ -722,6 +742,7 @@ impl eframe::App for App {
         self.last_frame = Instant::now();
         self.follow_output_device();
         self.read_meters(dt);
+        self.read_spectrum(dt);
 
         if self.hidden {
             if !appkit::is_active() {
@@ -748,7 +769,9 @@ impl eframe::App for App {
             .running
             .as_ref()
             .is_some_and(|running| running.engine.meters.sweep_position().is_some());
-        let meter_moving = !self.hidden && (self.output_db > METER_FLOOR_DB || sweep_active);
+        let spectrum_falling = self.spectrum.levels().iter().any(|&db| db > spectrum::FLOOR_DB);
+        let meter_moving =
+            !self.hidden && (self.output_db > METER_FLOOR_DB || sweep_active || spectrum_falling);
         ctx.request_repaint_after(if meter_moving { METER_FRAME } else { DEVICE_POLL });
     }
 
@@ -800,6 +823,7 @@ impl eframe::App for App {
                 trims: ab.trims(&self.settings.eq, self.sample_rate()),
                 reference: ab.reference.clone(),
             }),
+            spectrum: self.running.is_some().then(|| self.spectrum.levels()),
         };
         let (requests, _) = ui::window(ui, &mut self.settings, &mut self.selected, &view);
 
@@ -827,6 +851,9 @@ impl eframe::App for App {
         }
         if let Some(request) = requests.ab {
             self.ab_request(request);
+        }
+        if let Some(on) = requests.spectrum {
+            self.settings.show_spectrum = on;
         }
         if let Some(dialog) = &mut self.dialog
             && let Some(outcome) = dialog.show(ui.ctx(), &mut self.settings)
