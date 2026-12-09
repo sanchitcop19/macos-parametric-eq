@@ -16,7 +16,9 @@ concurrency:
 
 jobs:
   render:
-    runs-on: macos-latest
+    # Intel: GitHub has had too few arm64 Macs to pick up jobs (they were cancelled
+    # after waiting). The build is universal, so either architecture checks it.
+    runs-on: macos-15-intel
     steps:
       - uses: actions/checkout@v7
 
