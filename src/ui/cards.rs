@@ -8,7 +8,7 @@ use super::{AbView, Requests, format_balance, format_freq, format_gain, theme};
 use crate::dsp::effects::{Crossfeed, Effects, loudness_db};
 use crate::smart::FILTERS;
 use crate::state::{BASS_HZ_RANGE, EqState, SLIDER_MAX_DB, Settings, TREBLE_HZ_RANGE, snap_balance};
-use eframe::egui::{Align, Frame, Id, Layout, Margin, Response, RichText, ScrollArea, Slider, Stroke, Ui};
+use eframe::egui::{Align, Frame, Id, Layout, Margin, Response, RichText, ScrollArea, Slider, Stroke, Ui, vec2};
 
 /// Room left beside a slider for its value.
 const VALUE_WIDTH: f32 = 76.0;
@@ -118,10 +118,18 @@ fn slider(ui: &mut Ui, slider: Slider) -> Response {
 fn labeled(ui: &mut Ui, label: &str, add: Slider) -> Response {
     let p = &theme::palette(ui);
     ui.horizontal(|ui| {
-        ui.add_sized([LABEL_WIDTH, 18.0], eframe::egui::Label::new(RichText::new(label).small().color(p.secondary)));
+        name(ui, RichText::new(label).small().color(p.secondary));
         slider(ui, add)
     })
     .inner
+}
+
+/// A row's name, in a fixed width so the sliders after it line up.
+fn name(ui: &mut Ui, text: RichText) {
+    ui.allocate_ui_with_layout(vec2(LABEL_WIDTH, 18.0), Layout::left_to_right(Align::Center), |ui| {
+        ui.set_min_width(LABEL_WIDTH);
+        ui.label(text);
+    });
 }
 
 fn tone(ui: &mut Ui, state: &mut EqState) {
@@ -165,9 +173,11 @@ fn headphone_fix(ui: &mut Ui, settings: &mut Settings, requests: &mut Requests) 
                     .small()
                     .color(p.secondary),
             );
-            if ui.button("Choose headphones…").clicked() {
-                requests.preset = Some(PresetAction::Headphones);
-            }
+            ui.horizontal(|ui| {
+                if ui.button("Choose headphones…").clicked() {
+                    requests.preset = Some(PresetAction::Headphones);
+                }
+            });
         }
     }
 }
@@ -190,22 +200,26 @@ fn loudness(ui: &mut Ui, effects: &mut Effects, volume_db: Option<f32>) {
 
 fn space(ui: &mut Ui, state: &mut EqState, effects: &mut Effects) {
     card(ui, |ui| {
-        heading(ui, "Crossfeed", None);
         let options: Vec<(&str, bool, &str)> =
             Crossfeed::ALL.iter().map(|&c| (c.label(), effects.crossfeed == c, "")).collect();
-        if let Some(index) = segmented(ui, &options) {
-            effects.crossfeed = Crossfeed::ALL[index];
-        }
+        ui.horizontal(|ui| {
+            name(ui, RichText::new("Crossfeed").strong());
+            if let Some(index) = segmented(ui, &options) {
+                effects.crossfeed = Crossfeed::ALL[index];
+            }
+        });
         hint(ui, "Wide, hard left and right", "Like speakers, less tiring");
     })
     .on_hover_text("For headphones. Leave off for speakers.");
     card(ui, |ui| {
-        heading(ui, "Balance", None);
         let mut balance = state.balance;
-        slider(
-            ui,
-            Slider::new(&mut balance, -1.0..=1.0).step_by(0.01).custom_formatter(|v, _| format_balance(v as f32)),
-        );
+        ui.horizontal(|ui| {
+            name(ui, RichText::new("Balance").strong());
+            slider(
+                ui,
+                Slider::new(&mut balance, -1.0..=1.0).step_by(0.01).custom_formatter(|v, _| format_balance(v as f32)),
+            );
+        });
         state.balance = snap_balance(balance);
         hint(ui, "Moves sound left", "Moves sound right");
     });
