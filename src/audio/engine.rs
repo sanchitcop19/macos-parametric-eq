@@ -29,6 +29,8 @@ pub struct Meters {
     sweep_finished: AtomicU32,
     /// Processing panicked. The IOProc plays silence from then on, until the engine is replaced.
     failed: AtomicBool,
+    /// The window is showing the spectrum, so the audio thread queues what it plays.
+    spectrum_on: AtomicBool,
 }
 
 impl Meters {
@@ -69,6 +71,11 @@ impl Meters {
     pub fn failed(&self) -> bool {
         self.failed.load(Ordering::Relaxed)
     }
+
+    /// Whether the audio thread should queue what it plays for the spectrum.
+    pub fn show_spectrum(&self, on: bool) {
+        self.spectrum_on.store(on, Ordering::Relaxed);
+    }
 }
 
 /// One app's audio, tapped apart from the rest and run through a chain of its own.
@@ -92,6 +99,8 @@ struct Callback {
     /// the tapped audio passes through meanwhile.
     sweep: Option<SweepGenerator>,
     sample_rate: f64,
+    /// What plays, after the EQ, for the spectrum. A full queue drops samples.
+    spectrum: rtrb::Producer<f32>,
 }
 
 /// Running tap → EQ → output pipeline. Dropping it restores normal system audio.
@@ -105,6 +114,8 @@ pub struct Engine {
     params: rtrb::Producer<ChainParams>,
     app_params: Vec<rtrb::Producer<ChainParams>>,
     pub meters: Arc<Meters>,
+    /// What plays, after the EQ, while the window shows the spectrum.
+    pub spectrum: rtrb::Consumer<f32>,
     pub output_device: AudioObjectID,
     pub sample_rate: f64,
 }
@@ -173,6 +184,7 @@ impl Engine {
                 }
             })
             .collect();
+        let (spectrum_producer, spectrum) = rtrb::RingBuffer::new(crate::dsp::spectrum::QUEUE);
         let callback = Box::into_raw(Box::new(Callback {
             chain: Chain::new(sample_rate, &main_params),
             params: consumer,
@@ -182,6 +194,7 @@ impl Engine {
             right,
             sweep: None,
             sample_rate,
+            spectrum: spectrum_producer,
         }));
 
         let mut proc_id: AudioDeviceIOProcID = None;
@@ -218,6 +231,7 @@ impl Engine {
             params: producer,
             app_params: app_producers,
             meters,
+            spectrum,
             output_device,
             sample_rate,
         })
@@ -391,6 +405,7 @@ fn process(callback: &mut Callback, input: &[AudioBuffer], output: &[AudioBuffer
         .min(app_inputs.iter().flatten().map(|(l, r)| l.frames.min(r.frames)).min().unwrap_or(usize::MAX));
     let sweeping = callback.sweep.as_ref().is_some_and(|sweep| !sweep.is_complete());
     let (mut in_peak, mut out_peak) = (0f32, 0f32);
+    let spectrum = callback.meters.spectrum_on.load(Ordering::Relaxed);
     for i in 0..frames {
         // While a sweep plays, it replaces the tapped audio: the system is muted, so the
         // tone is the only thing to listen to. When it ends, the tapped audio resumes.
@@ -417,6 +432,9 @@ fn process(callback: &mut Callback, input: &[AudioBuffer], output: &[AudioBuffer
                 y = [y[0] + z[0], y[1] + z[1]];
             }
             out_peak = out_peak.max(y[0].abs()).max(y[1].abs());
+            if spectrum {
+                let _ = callback.spectrum.push((y[0] + y[1]) * 0.5);
+            }
             match out_r {
                 Some(out_r) => {
                     *out_l.data.add(i * out_l.stride) = y[0];
@@ -485,6 +503,7 @@ mod tests {
             right: Some(1),
             sweep: None,
             sample_rate: 48_000.0,
+            spectrum: rtrb::RingBuffer::new(4).0,
         };
         let params = ChainParams::from_state(&state, 48_000.0);
         producer.push(params).unwrap();
@@ -555,6 +574,7 @@ mod tests {
             right: Some(1),
             sweep: None,
             sample_rate: 48_000.0,
+            spectrum: rtrb::RingBuffer::new(4).0,
         };
         let near = |a: f32, b: f32| (a - b).abs() < 1e-3;
         assert!(near(mix(&mut callback, &[0.4, 0.0]), 0.2), "the main tap through the main EQ");

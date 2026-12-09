@@ -528,6 +528,9 @@ pub struct Settings {
     /// Presets chosen automatically, for chosen apps and outputs.
     #[serde(default)]
     pub rules: Rules,
+    /// Whether the curve shows a live spectrum of what plays.
+    #[serde(default = "enabled")]
+    pub show_spectrum: bool,
 }
 
 /// Most marks kept for one output.
@@ -570,6 +573,7 @@ impl Default for Settings {
             window_hidden: false,
             marks: BTreeMap::new(),
             rules: Rules::default(),
+            show_spectrum: true,
         }
     }
 }

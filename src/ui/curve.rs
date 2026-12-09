@@ -6,6 +6,7 @@ use super::{
 use crate::dsp::sweep::mark_frequency;
 use crate::state::add_mark;
 use crate::dsp::response;
+use crate::dsp::spectrum::{FLOOR_DB, point_freq};
 use crate::state::{
     Band, EqState, FilterKind, MAX_BANDS, MAX_FREQ, MAX_GAIN_DB, MAX_Q, MIN_FREQ, MIN_Q, Mode,
     SLIDER_MAX_DB,
@@ -91,6 +92,36 @@ fn fill(points: &[Pos2], zero_y: f32, color: Color32) -> Shape {
     Shape::mesh(mesh)
 }
 
+/// The live spectrum, filled from the bottom of the plot on a scale of its own: the plot's
+/// height spans [`FLOOR_DB`] to 0 dBFS, whatever the curve's zoom.
+fn spectrum(plot: &Painter, axes: &Axes, levels: &[f32], p: &Palette) {
+    let rect = axes.rect;
+    let points: Vec<Pos2> = levels
+        .iter()
+        .enumerate()
+        .map(|(i, &db)| {
+            let t = ((db - FLOOR_DB) / -FLOOR_DB).clamp(0.0, 1.0);
+            pos2(axes.x(point_freq(i)), rect.bottom() - t * rect.height())
+        })
+        .collect();
+    plot.add(fill(&points, rect.bottom(), p.secondary.gamma_multiply(0.10)));
+    plot.add(Shape::line(points, Stroke::new(1.0, p.secondary.gamma_multiply(0.35))));
+}
+
+/// A small switch in the plot's top right corner that shows or hides the spectrum.
+fn spectrum_switch(ui: &mut Ui, axes: &Axes, on: bool, requests: &mut Requests) {
+    let size = vec2(70.0, 20.0);
+    let rect = Rect::from_min_size(axes.rect.right_top() + vec2(-size.x - 8.0, 8.0), size);
+    let hint = if on { "Hide the live spectrum of what is playing" } else { "Show a live spectrum of what is playing, after the EQ" };
+    if ui
+        .put(rect, eframe::egui::Button::selectable(on, "Spectrum").small())
+        .on_hover_text(hint)
+        .clicked()
+    {
+        requests.spectrum = Some(!on);
+    }
+}
+
 /// The largest gain the graph shows. Parametric bands reach ±24 dB; graphic sliders stop
 /// at ±12, so that view zooms in unless bass or treble push the curve further.
 fn view_limit(ui: &Ui, state: &EqState, peak_abs: f32) -> f32 {
@@ -170,6 +201,10 @@ pub struct Overlays<'a> {
     pub sweep: Option<(f32, f32)>,
     pub marks: &'a mut Vec<f32>,
     pub reference: Option<(&'a EqState, bool)>,
+    /// The live spectrum of what plays, one level in dB per point, when there is one.
+    pub spectrum: Option<&'a [f32]>,
+    /// Whether the spectrum is switched on, whether or not audio is running.
+    pub spectrum_on: bool,
 }
 
 /// Draws the frequency response and handles editing it. In parametric mode, drag a node to
@@ -244,6 +279,12 @@ pub fn show(
     }
 
     let plot = ui.painter_at(axes.rect);
+    if overlays.spectrum_on
+        && let Some(levels) = overlays.spectrum
+    {
+        spectrum(&plot, &axes, levels, p);
+    }
+    spectrum_switch(ui, &axes, overlays.spectrum_on, requests);
     let points = |dbs: &[f32]| -> Vec<Pos2> {
         xs.iter().zip(dbs).map(|(&x, &db)| pos2(x, axes.y(db))).collect()
     };

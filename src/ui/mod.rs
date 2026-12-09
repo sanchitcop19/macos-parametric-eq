@@ -69,6 +69,8 @@ pub struct Requests {
     pub rules_panel: bool,
     /// Something done with the A/B comparison.
     pub ab: Option<AbRequest>,
+    /// Show or hide the spectrum.
+    pub spectrum: Option<bool>,
 }
 
 /// What can be asked of the A/B comparison from the window.
@@ -92,7 +94,7 @@ pub struct AbView {
 }
 
 /// What the window shows besides the settings it edits.
-pub struct View {
+pub struct View<'a> {
     pub level: Level,
     pub status: Status,
     /// Nothing has come through the tap for a while, so the window says how to allow it.
@@ -110,6 +112,8 @@ pub struct View {
     pub sweep_ready: bool,
     /// The A/B comparison, once A has been set.
     pub ab: Option<AbView>,
+    /// The live spectrum, one level in dB per point, while it is shown and audio runs.
+    pub spectrum: Option<&'a [f32]>,
 }
 
 /// Lays out the window: the top bar, the curve, and the bands or sliders under it. Returns
@@ -147,11 +151,14 @@ pub fn window(ui: &mut Ui, settings: &mut Settings, selected: &mut Option<usize>
     let curve = CentralPanel::default()
         .frame(panel(Margin { left: 16, right: 16, top: 4, bottom: 4 }))
         .show(ui, |ui| {
+            let spectrum_on = settings.show_spectrum;
             let (eq, marks) = settings.eq_and_marks();
             let overlays = curve::Overlays {
                 sweep: view.sweep,
                 marks,
                 reference: view.ab.as_ref().map(|ab| (&ab.reference, ab.hearing_a)),
+                spectrum: view.spectrum,
+                spectrum_on,
             };
             curve::show(ui, eq, selected, view.sample_rate, view.keys, overlays, &mut requests);
         })
@@ -359,6 +366,7 @@ mod mark_tests {
                 sweep_open: false,
                 sweep_ready: true,
                 ab: None,
+                spectrum: None,
             };
             curve = super::window(ui, settings, &mut selected, &view).1;
         });
@@ -425,6 +433,7 @@ mod ab_tests {
                         sweep_open: false,
                         sweep_ready: true,
                         ab: ab.as_ref().map(|ab| AbView { reference: ab.reference.clone(), ..*ab }),
+                        spectrum: None,
                     };
                     let (requests, _) = super::window(ui, settings, &mut None, &view);
                     if requests.ab.is_some() {
@@ -504,6 +513,7 @@ mod frame_tests {
                     sweep_open: false,
                     sweep_ready: true,
                     ab: None,
+                    spectrum: None,
                 };
                 curve_height = super::window(ui, settings, selected, &view).1.height();
             });

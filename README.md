@@ -41,6 +41,9 @@ output device and volume keys keep working as usual.
 - **Interactive curve.** Drag a band to set frequency and gain, scroll to change Q,
   double-click to add a band, right-click to change its type or invert its gain. Values
   snap to round numbers as you drag, and the arrow keys nudge the selected band.
+- **Live spectrum.** A real-time analyzer behind the curve shows what is playing, after
+  the EQ, so you can see the boomy bass or harsh treble you are about to tame. Switch it
+  off with the **Spectrum** button in the corner of the graph.
 - **Frequency sweep.** Play a sine sweep through the EQ, in place of system audio, to
   hear resonances in your speakers or headphones. Logarithmic or linear, with its range,
   length and level in the panel next to the Sweep switch. The curve marks where it is,
@@ -127,6 +130,7 @@ normal audio immediately.
 | Reset a slider, bass, treble, balance or the preamp | Double-click it |
 | Compare with the original sound | Toggle **Equalizer**, or press ⌘B |
 | Compare before and after a change | Click **Set A**, make your change, then press ⌥⌘B; the louder one is turned down to match |
+| Show or hide the live spectrum | Click **Spectrum** in the graph's top right corner |
 | Find resonances | Toggle **Sweep**; set its range, length and level with the arrow next to it |
 | Mark a peak while sweeping | Press Space or M when it rings; click the pin to add a cut, right-click to remove it |
 | Undo, redo | ⌘Z, ⇧⌘Z |
