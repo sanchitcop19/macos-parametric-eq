@@ -1,0 +1,5 @@
+# Corrections not in AutoEq yet, estimated from published reviews rather than measured.
+# Same format as headphones.tsv. Replace an entry once AutoEq publishes a measurement.
+# Momentum True Wireless 5: headphones.com notes a forward 200 Hz region, a dip near 3 kHz
+# and a sharp rise from about 7 kHz.
+Sennheiser Momentum True Wireless 5 (estimate)	Estimated from reviews	-1.5	P:230:-2.5:1 P:3000:1.5:1.6 P:7500:-3:2.5 H:12000:-1:0.7

@@ -4,10 +4,11 @@ use crate::audio::devices;
 use crate::audio::engine::Engine;
 use crate::dsp::chain::ChainParams;
 use crate::history::History;
+use crate::headphones::{self, Headphone};
 use crate::import;
 use crate::login;
 use crate::menu::{AppMenu, Command, MenuState};
-use crate::state::{LoadProblem, MAX_BANDS, Mode, Settings};
+use crate::state::{LoadProblem, MAX_BANDS, MAX_PRESET_NAME, Mode, Settings};
 use crate::ui::controls::{Level, Status};
 use crate::ui::presets::{self, Dialog, Outcome, PresetAction};
 use crate::ui::{self, AbRequest, AbView, View, theme};
@@ -117,6 +118,8 @@ pub struct App {
     sweep_open: bool,
     /// The A/B comparison, once A has been set.
     ab: Option<Ab>,
+    /// The headphone picker is open, with this in its search field.
+    headphone_search: Option<String>,
 }
 
 impl App {
@@ -151,6 +154,7 @@ impl App {
             history: History::default(),
             sweep_open: false,
             ab: None,
+            headphone_search: None,
             menu: AppMenu::install(ctx)
                 .inspect_err(|error| eprintln!("could not build the menu bar: {error}"))
                 .ok(),
@@ -210,8 +214,10 @@ impl App {
             return;
         }
 
-        if let Some(uid) = devices::device_uid(device)
-            && self.settings.switch_device(&uid.to_string())
+        let uid = devices::device_uid(device).map(|uid| uid.to_string());
+        let new_output = uid.as_ref().is_some_and(|uid| self.settings.is_new_output(uid));
+        if let Some(uid) = &uid
+            && self.settings.switch_device(uid)
         {
             // Each device has its own curve, so undo does not reach across the switch, and
             // an A remembered on another device's curve means nothing here.
@@ -220,6 +226,20 @@ impl App {
             self.notice = None;
             self.selected = None;
             self.mark_changed();
+        }
+        // Headphones used for the first time get their correction, if they are in the list.
+        // A curve someone already set up is never replaced: only a new output, which would
+        // otherwise inherit the last one's curve, or a flat one gets it.
+        if self.settings.first_check_of_output() {
+            self.mark_changed();
+            if (new_output || self.settings.is_flat())
+                && let Some(headphone) =
+                    devices::device_name(device).and_then(|name| headphones::match_device(&name))
+            {
+                let before = self.settings.clone();
+                self.use_headphone(headphone);
+                self.finish_edits(&before, false);
+            }
         }
 
         // The old tap must be gone before a new one mutes the system again.
@@ -400,6 +420,15 @@ impl App {
             PresetAction::Delete => self.dialog = own.and_then(|i| Dialog::delete(&self.settings, i)),
             PresetAction::RenameAt(index) => self.dialog = Dialog::rename(&self.settings, index),
             PresetAction::DeleteAt(index) => self.dialog = Dialog::delete(&self.settings, index),
+            PresetAction::Headphones => {
+                // Starts from the output in use, when it is a headphone in the list.
+                let guess = self
+                    .running
+                    .as_ref()
+                    .and_then(|r| headphones::match_device(&r.device_name))
+                    .map(|h| h.name.to_owned());
+                self.headphone_search = Some(guess.unwrap_or_default());
+            }
             PresetAction::Import => {
                 let file = rfd::FileDialog::new()
                     .set_title("Import an AutoEq or Equalizer APO file")
@@ -409,6 +438,32 @@ impl App {
                     self.import(&path);
                 }
             }
+        }
+    }
+
+    /// Puts a headphone's correction on the current output, as a preset named after it.
+    /// Choosing the same headphone again applies that preset rather than adding another.
+    fn use_headphone(&mut self, headphone: &Headphone) {
+        let curve = headphone.curve();
+        let name: String = headphone.name.chars().take(MAX_PRESET_NAME).collect();
+        let name = name.trim().to_owned();
+        self.history.commit();
+        let existing = self.settings.all_presets().position(|p| {
+            p.name == name && p.curve.bands == curve.bands && p.curve.preamp_db == curve.preamp_db
+        });
+        let result = match existing {
+            Some(index) => {
+                self.settings.apply_preset(index);
+                Ok(name)
+            }
+            None => self.settings.import_preset(&name, &curve),
+        };
+        match result {
+            Ok(name) => {
+                self.selected = None;
+                self.undoable = Some(format!("Using the {name} correction"));
+            }
+            Err(error) => self.notify(format!("Could not use {name}: {error}")),
         }
     }
 
@@ -781,6 +836,16 @@ impl eframe::App for App {
         }
         if let Some(request) = requests.ab {
             self.ab_request(request);
+        }
+        if let Some(query) = &mut self.headphone_search {
+            match ui::headphones::show(ui.ctx(), query) {
+                ui::headphones::Picked::Nothing => {}
+                ui::headphones::Picked::Closed => self.headphone_search = None,
+                ui::headphones::Picked::Use(headphone) => {
+                    self.headphone_search = None;
+                    self.use_headphone(headphone);
+                }
+            }
         }
         if let Some(dialog) = &mut self.dialog
             && let Some(outcome) = dialog.show(ui.ctx(), &mut self.settings)

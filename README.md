@@ -56,6 +56,11 @@ output device and volume keys keep working as usual.
   your presets to rename or delete it. Applying a preset can be undone.
 - **A curve for each output.** Speakers and headphones each remember their own EQ and get
   it back when you switch to them. Turn this off under Equalizer to use one curve everywhere.
+- **Headphone correction built in.** Choose your model under **Presets > Headphone
+  Correction…** from about 6,000 headphones and earphones measured for
+  [AutoEq](https://github.com/jaakkopasanen/AutoEq), and EQ brings it to the Harman target.
+  Plug in or pair a pair EQ recognizes by name, such as MOMENTUM 4, and its correction is
+  put on that output by itself the first time, never over a curve you already set up.
 - **AutoEq import.** Load a headphone correction from [AutoEq](https://autoeq.app), or any
   Equalizer APO `ParametricEQ.txt` file, as a preset. Importing never replaces a preset you
   already have: a name in use gets a number.
@@ -125,6 +130,7 @@ normal audio immediately.
 | Undo, redo | ⌘Z, ⇧⌘Z |
 | Save the curve as a preset | Choose **Save As…** from the preset menu, or press ⇧⌘S |
 | Update the current preset | ⌘S |
+| Correct your headphones | **Presets > Headphone Correction…**, then type the model |
 | Import an AutoEq file | **Presets > Import…**, or drop the `.txt` file on the window |
 | Keep EQ running out of sight | Close the window; reopen it from the menu bar item or the Dock |
 | Start EQ when you log in | **EQ > Open at Login** |

@@ -3,6 +3,7 @@ mod app;
 mod appkit;
 mod audio;
 mod dsp;
+mod headphones;
 mod history;
 mod import;
 mod login;

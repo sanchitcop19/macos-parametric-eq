@@ -32,7 +32,7 @@ const PRESET_ID: &str = "preset:";
 
 impl Command {
     /// Every command with a fixed menu item. Presets get theirs as they are created.
-    const FIXED: [Command; 20] = [
+    const FIXED: [Command; 21] = [
         Command::Undo,
         Command::Redo,
         Command::ToggleBypass,
@@ -48,6 +48,7 @@ impl Command {
         Command::Preset(PresetAction::Rename),
         Command::Preset(PresetAction::Delete),
         Command::Preset(PresetAction::Import),
+        Command::Preset(PresetAction::Headphones),
         Command::ShowWindow,
         Command::ToggleLogin,
         Command::SetAbReference,
@@ -77,6 +78,7 @@ impl Command {
             Command::Preset(PresetAction::RenameAt(index)) => format!("rename-preset:{index}"),
             Command::Preset(PresetAction::DeleteAt(index)) => format!("delete-preset:{index}"),
             Command::Preset(PresetAction::Import) => "import-preset".into(),
+            Command::Preset(PresetAction::Headphones) => "headphones".into(),
             Command::ShowWindow => "show".into(),
             Command::ToggleLogin => "login".into(),
             Command::Quit => "quit".into(),
@@ -249,6 +251,7 @@ impl AppMenu {
         let rename_preset = item(Command::Preset(PresetAction::Rename), "Rename Preset…", None);
         let delete_preset = item(Command::Preset(PresetAction::Delete), "Delete Preset…", None);
         let import_preset = item(Command::Preset(PresetAction::Import), "Import…", None);
+        let headphones = item(Command::Preset(PresetAction::Headphones), "Headphone Correction…", None);
         let open_at_login =
             CheckMenuItem::with_id(Command::ToggleLogin.id(), "Open at Login", true, false, None);
         // A custom Quit so settings are saved and audio is restored before exiting.
@@ -301,6 +304,7 @@ impl AppMenu {
                 &rename_preset,
                 &delete_preset,
                 &separator(),
+                &headphones,
                 &import_preset,
             ],
         )?;

@@ -1,6 +1,7 @@
 pub mod controls;
 pub mod curve;
 pub mod graphic;
+pub mod headphones;
 pub mod presets;
 #[cfg(test)]
 mod screenshots;
