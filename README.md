@@ -91,7 +91,8 @@ output device and volume keys keep working as usual.
 - **Stays in the menu bar.** Close the window and the EQ keeps running. Click the menu bar
   item for a small panel: EQ on or off, the song fix with its strength, heavy & prog
   tuning, and bass, each saying what turning it up or down does. Right-click it for
-  presets, bypass and Open at Login.
+  presets, bypass, Compare A/B, crossfeed, loudness and Open at Login. The icon dims
+  while the EQ is bypassed.
 - **Headphone crossfeed.** Off, Light, Medium or Strong (bs2b): each ear hears a little of
   the other channel, as with speakers, so hard-panned mixes are less tiring on headphones.
 - **Loudness compensation.** Lifts bass and a little treble as you turn the system volume

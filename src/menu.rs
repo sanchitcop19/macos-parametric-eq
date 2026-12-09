@@ -1,3 +1,4 @@
+use crate::dsp::effects::Crossfeed;
 use crate::state::{Mode, builtins};
 use crate::tray::Tray;
 use crate::ui::presets::PresetAction;
@@ -31,6 +32,8 @@ pub enum Command {
     ToggleHeavy,
     /// Open the Smart EQ & Compare window.
     OpenListen,
+    SetCrossfeed(Crossfeed),
+    ToggleLoudness,
 }
 
 /// Menu item id of the preset at an index: "preset:3".
@@ -38,7 +41,7 @@ const PRESET_ID: &str = "preset:";
 
 impl Command {
     /// Every command with a fixed menu item. Presets get theirs as they are created.
-    const FIXED: [Command; 25] = [
+    const FIXED: [Command; 30] = [
         Command::Undo,
         Command::Redo,
         Command::ToggleBypass,
@@ -63,6 +66,11 @@ impl Command {
         Command::ToggleSmart,
         Command::ToggleHeavy,
         Command::OpenListen,
+        Command::SetCrossfeed(Crossfeed::Off),
+        Command::SetCrossfeed(Crossfeed::Light),
+        Command::SetCrossfeed(Crossfeed::Medium),
+        Command::SetCrossfeed(Crossfeed::Strong),
+        Command::ToggleLoudness,
         Command::Quit,
     ];
 
@@ -98,6 +106,8 @@ impl Command {
             Command::ToggleSmart => "smart".into(),
             Command::ToggleHeavy => "heavy".into(),
             Command::OpenListen => "listen".into(),
+            Command::SetCrossfeed(level) => format!("crossfeed:{}", level.label().to_lowercase()),
+            Command::ToggleLoudness => "loudness".into(),
         }
     }
 
@@ -132,6 +142,8 @@ pub struct MenuState {
     pub can_compare: bool,
     pub smart: bool,
     pub heavy: bool,
+    pub crossfeed: Crossfeed,
+    pub loudness: bool,
 }
 
 /// One checkable menu item per preset, with a separator after the built-in presets and
@@ -436,5 +448,23 @@ impl AppMenu {
         self.rename_preset.set_enabled(state.can_change_preset);
         self.delete_preset.set_enabled(state.can_change_preset);
         self.shown = Some(state);
+    }
+}
+
+#[cfg(test)]
+mod tray_command_tests {
+    use super::*;
+
+    #[test]
+    fn crossfeed_and_loudness_items_read_back() {
+        for level in Crossfeed::ALL {
+            let command = Command::SetCrossfeed(level);
+            assert_eq!(Command::from_id(&command.id()), Some(command));
+        }
+        assert_eq!(Command::from_id("loudness"), Some(Command::ToggleLoudness));
+        let mut ids: Vec<String> = Command::FIXED.iter().map(|c| c.id()).collect();
+        ids.sort();
+        ids.dedup();
+        assert_eq!(ids.len(), Command::FIXED.len());
     }
 }
