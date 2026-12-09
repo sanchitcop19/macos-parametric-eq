@@ -958,6 +958,10 @@ impl App {
                     self.show_window(ctx);
                     self.listen.get_or_insert_with(|| Compare::new(Against::Original));
                 }
+                Command::SetCrossfeed(level) => self.settings.effects.crossfeed = level,
+                Command::ToggleLoudness => {
+                    self.settings.effects.loudness = !self.settings.effects.loudness;
+                }
                 Command::Undo | Command::Redo => {}
             }
         }
@@ -1028,6 +1032,8 @@ impl App {
             can_compare: self.ab.is_some(),
             smart: self.settings.smart.enabled,
             heavy: self.settings.smart.heavy,
+            crossfeed: self.settings.effects.crossfeed,
+            loudness: self.settings.effects.loudness,
         });
     }
 
