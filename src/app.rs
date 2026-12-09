@@ -454,7 +454,7 @@ impl App {
         let result = match existing {
             Some(index) => {
                 self.settings.apply_preset(index);
-                Ok(name)
+                Ok(name.clone())
             }
             None => self.settings.import_preset(&name, &curve),
         };
