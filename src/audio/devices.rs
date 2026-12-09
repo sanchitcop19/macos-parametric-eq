@@ -5,8 +5,10 @@ use objc2_core_audio::{
     AudioObjectPropertyScope, AudioObjectPropertySelector, AudioObjectSetPropertyData,
     kAudioDevicePropertyDeviceUID, kAudioDevicePropertyIOProcStreamUsage,
     kAudioDevicePropertyNominalSampleRate, kAudioDevicePropertyPreferredChannelsForStereo,
-    kAudioDevicePropertyStreams, kAudioHardwarePropertyDefaultOutputDevice,
-    kAudioHardwarePropertyTranslatePIDToProcessObject, kAudioObjectPropertyElementMain,
+    kAudioDevicePropertyStreams, kAudioDevicePropertyTransportType,
+    kAudioDeviceTransportTypeAggregate, kAudioHardwarePropertyDefaultOutputDevice,
+    kAudioHardwarePropertyDevices, kAudioHardwarePropertyProcessObjectList,
+    kAudioHardwarePropertyTranslatePIDToProcessObject, kAudioProcessPropertyBundleID, kAudioObjectPropertyElementMain,
     kAudioObjectPropertyName, kAudioObjectPropertyScopeGlobal, kAudioObjectPropertyScopeInput,
     kAudioObjectPropertyScopeOutput, kAudioObjectSystemObject, kAudioStreamPropertyVirtualFormat,
 };
@@ -15,6 +17,7 @@ use objc2_core_audio_types::{
     kAudioFormatFlagIsNonMixable, kAudioFormatLinearPCM,
 };
 use objc2_foundation::NSString;
+use std::collections::HashMap;
 use std::ffi::c_void;
 use std::mem::MaybeUninit;
 use std::ptr::NonNull;
@@ -151,16 +154,16 @@ pub fn is_float32(format: &AudioStreamBasicDescription) -> bool {
         && format.mBitsPerChannel == 32
 }
 
-/// Lets the IOProc `proc_id` on `device` read only the device's last input stream. On an
-/// aggregate of an output device and a tap, that is the tap: the output device's own
-/// inputs, such as a headset's microphone, then stay off. Running them would switch
+/// Lets the IOProc `proc_id` on `device` read only the device's last `count` input streams.
+/// On an aggregate of an output device and its taps, those are the taps: the output device's
+/// own inputs, such as a headset's microphone, then stay off. Running them would switch
 /// Bluetooth headphones to their low-quality call mode and show the microphone in use.
-pub fn read_last_input_only(device: AudioObjectID, proc_id: AudioDeviceIOProcID) -> bool {
+pub fn read_last_inputs_only(device: AudioObjectID, proc_id: AudioDeviceIOProcID, count: usize) -> bool {
     let streams = get_ids(device, kAudioDevicePropertyStreams, INPUT).len();
     let Some(proc_id) = proc_id else {
         return false;
     };
-    if streams < 2 {
+    if streams <= count {
         return true;
     }
     // The structure ends in a flag for each stream, so it is laid out by hand.
@@ -174,7 +177,7 @@ pub fn read_last_input_only(device: AudioObjectID, proc_id: AudioDeviceIOProcID)
         base.add(count_at).cast::<u32>().write(streams as u32);
         let flags = base.add(flags_at).cast::<u32>();
         for stream in 0..streams {
-            flags.add(stream).write((stream == streams - 1) as u32);
+            flags.add(stream).write((stream >= streams - count) as u32);
         }
     }
     let mut address = address(kAudioDevicePropertyIOProcStreamUsage, INPUT);
@@ -229,6 +232,46 @@ pub fn own_process_object() -> Option<AudioObjectID> {
         )?
     };
     (id != 0).then_some(id)
+}
+
+/// The output devices connected now, by UID and name, as the user would pick one. EQ's own
+/// aggregate devices are left out.
+pub fn output_devices() -> Vec<(String, String)> {
+    get_ids(SYSTEM_OBJECT, kAudioHardwarePropertyDevices, GLOBAL)
+        .into_iter()
+        .filter(|&device| !get_ids(device, kAudioDevicePropertyStreams, OUTPUT).is_empty())
+        .filter(|&device| {
+            let transport: Option<u32> = unsafe { get::<_, ()>(device, kAudioDevicePropertyTransportType, None) };
+            transport != Some(kAudioDeviceTransportTypeAggregate)
+        })
+        .filter_map(|device| Some((device_uid(device)?.to_string(), device_name(device).unwrap_or_default())))
+        .collect()
+}
+
+/// The bundle IDs of the processes Core Audio knows, which are the ones that use audio,
+/// read once for each process and remembered while it lasts.
+#[derive(Default)]
+pub struct Processes {
+    bundles: HashMap<AudioObjectID, String>,
+}
+
+impl Processes {
+    /// Every audio process but this one, by object ID and bundle ID. Processes without a
+    /// bundle ID are left out: no app rule could name them.
+    pub fn list(&mut self) -> Vec<(AudioObjectID, String)> {
+        let own = own_process_object();
+        let ids = get_ids(SYSTEM_OBJECT, kAudioHardwarePropertyProcessObjectList, GLOBAL);
+        self.bundles.retain(|id, _| ids.contains(id));
+        ids.into_iter()
+            .filter(|&id| Some(id) != own)
+            .filter_map(|id| {
+                let bundle = self.bundles.entry(id).or_insert_with(|| {
+                    get_string(id, kAudioProcessPropertyBundleID).map(|s| s.to_string()).unwrap_or_default()
+                });
+                (!bundle.is_empty()).then(|| (id, bundle.clone()))
+            })
+            .collect()
+    }
 }
 
 /// An OSStatus as Core Audio's four-character code where it is one ('!dev'), else a number.

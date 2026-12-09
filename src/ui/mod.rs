@@ -2,6 +2,7 @@ pub mod controls;
 pub mod curve;
 pub mod graphic;
 pub mod presets;
+pub mod rules;
 #[cfg(test)]
 mod screenshots;
 pub mod theme;
@@ -64,6 +65,8 @@ pub struct Requests {
     pub undo: bool,
     /// Whether the sweep settings panel should be open.
     pub sweep_panel: Option<bool>,
+    /// The Apps & Outputs panel should open.
+    pub rules_panel: bool,
     /// Something done with the A/B comparison.
     pub ab: Option<AbRequest>,
 }

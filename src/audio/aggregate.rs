@@ -29,21 +29,27 @@ fn dictionary(entries: Vec<(&CStr, Retained<AnyObject>)>) -> Retained<NSDictiona
 }
 
 /// A private aggregate device that pairs the real output device (clock source) with the
-/// tap as its input, so one IOProc can read the tap and write to the hardware.
+/// taps as its inputs, so one IOProc can read the taps and write to the hardware.
 pub struct Aggregate {
     pub id: AudioObjectID,
 }
 
 impl Aggregate {
-    pub fn new(output_uid: &NSString, tap: &Tap) -> Result<Aggregate, String> {
+    /// The taps become the aggregate's last input streams, one each, in the order given.
+    pub fn new(output_uid: &NSString, taps: &[&Tap]) -> Result<Aggregate, String> {
         let yes = || any(NSNumber::new_bool(true));
         let no = || any(NSNumber::new_bool(false));
 
         let sub_device = dictionary(vec![(kAudioSubDeviceUIDKey, any(output_uid.retain()))]);
-        let sub_tap = dictionary(vec![
-            (kAudioSubTapUIDKey, any(tap.uid.clone())),
-            (kAudioSubTapDriftCompensationKey, yes()),
-        ]);
+        let sub_taps: Vec<_> = taps
+            .iter()
+            .map(|tap| {
+                dictionary(vec![
+                    (kAudioSubTapUIDKey, any(tap.uid.clone())),
+                    (kAudioSubTapDriftCompensationKey, yes()),
+                ])
+            })
+            .collect();
         let description = dictionary(vec![
             (kAudioAggregateDeviceNameKey, any(ns_string!("EQ").retain())),
             (kAudioAggregateDeviceUIDKey, any(NSUUID::new().UUIDString())),
@@ -57,7 +63,7 @@ impl Aggregate {
             ),
             (
                 kAudioAggregateDeviceTapListKey,
-                any(NSArray::from_retained_slice(&[sub_tap])),
+                any(NSArray::from_retained_slice(&sub_taps)),
             ),
         ]);
 

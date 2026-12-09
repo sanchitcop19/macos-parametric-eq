@@ -96,6 +96,13 @@ pub fn top_bar(ui: &mut Ui, settings: &mut Settings, view: &View, requests: &mut
 
         ui.add_space(8.0);
         requests.preset = presets::picker(ui, settings);
+        if ui
+            .button("Apps & Outputs")
+            .on_hover_text("Give apps their own preset, and load presets when headphones connect")
+            .clicked()
+        {
+            requests.rules_panel = true;
+        }
 
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             // The device name gives way first when the window is narrow.

@@ -1,8 +1,9 @@
 use super::aggregate::Aggregate;
 use super::devices;
-use super::tap::Tap;
+use super::tap::{Selection, Tap};
 use crate::dsp::chain::{Chain, ChainParams};
 use crate::dsp::sweep::SweepGenerator;
+use crate::rules::MAX_APP_RULES;
 use objc2_core_audio::{
     AudioDeviceCreateIOProcID, AudioDeviceDestroyIOProcID, AudioDeviceIOProcID, AudioDeviceStart,
     AudioDeviceStop, AudioObjectID,
@@ -70,10 +71,18 @@ impl Meters {
     }
 }
 
+/// One app's audio, tapped apart from the rest and run through a chain of its own.
+struct AppChain {
+    chain: Chain,
+    params: rtrb::Consumer<ChainParams>,
+}
+
 /// State owned by the IOProc.
 struct Callback {
     chain: Chain,
     params: rtrb::Consumer<ChainParams>,
+    /// The apps with their own preset, in the order of their taps after the main one.
+    apps: Vec<AppChain>,
     meters: Arc<Meters>,
     /// Output channels for left and right, counted from 0. No right channel means a mono mix.
     left: usize,
@@ -90,9 +99,11 @@ pub struct Engine {
     // Declaration order is teardown order after `drop` stops the IOProc.
     aggregate: Aggregate,
     _tap: Tap,
+    _app_taps: Vec<Tap>,
     proc_id: AudioDeviceIOProcID,
     callback: *mut Callback,
     params: rtrb::Producer<ChainParams>,
+    app_params: Vec<rtrb::Producer<ChainParams>>,
     pub meters: Arc<Meters>,
     pub output_device: AudioObjectID,
     pub sample_rate: f64,
@@ -103,12 +114,16 @@ pub struct Engine {
 unsafe impl Send for Engine {}
 
 impl Engine {
-    /// Starts processing audio headed for `output_device`. `make_params` gets the sample
-    /// rate the filters will run at.
+    /// Starts processing audio headed for `output_device`. Each list in `apps` is the
+    /// processes of one app with a preset of its own, tapped and processed apart from the
+    /// rest; none may be empty. `make_params` gets the sample rate the filters will run at,
+    /// and returns the main parameters and those for each app, in order.
     pub fn start(
         output_device: AudioObjectID,
-        make_params: impl FnOnce(f64) -> ChainParams,
+        apps: &[Vec<AudioObjectID>],
+        make_params: impl FnOnce(f64) -> (ChainParams, Vec<ChainParams>),
     ) -> Result<Engine, String> {
+        let apps = &apps[..apps.len().min(MAX_APP_RULES)];
         let output_uid =
             devices::device_uid(output_device).ok_or("Could not read the output device")?;
 
@@ -127,17 +142,41 @@ impl Engine {
 
         // Only what plays on the stream with the speakers is tapped, and muted: apps playing
         // to other devices, such as a call on a headset, are left where they are.
-        let tap = Tap::new(&output_uid, devices::stream_of_channel(&streams, left).unwrap_or(0))?;
-        let aggregate = Aggregate::new(&output_uid, &tap)?;
+        // Apps with a preset of their own are left out of the main tap, and each gets a tap
+        // of its own, so that every sound is processed once.
+        let stream = devices::stream_of_channel(&streams, left).unwrap_or(0);
+        let separate: Vec<AudioObjectID> = apps.concat();
+        let tap = Tap::new(&output_uid, stream, Selection::AllBut(&separate))?;
+        let app_taps = apps
+            .iter()
+            .map(|processes| Tap::new(&output_uid, stream, Selection::Only(processes)))
+            .collect::<Result<Vec<_>, _>>()?;
+        let all_taps: Vec<&Tap> = std::iter::once(&tap).chain(&app_taps).collect();
+        let aggregate = Aggregate::new(&output_uid, &all_taps)?;
         let sample_rate = devices::sample_rate(aggregate.id)
             .or_else(|| devices::sample_rate(output_device))
             .ok_or("Could not read the output sample rate")?;
 
         let (producer, consumer) = rtrb::RingBuffer::new(32);
         let meters = Arc::new(Meters::default());
+        let (main_params, app_params) = make_params(sample_rate);
+        let mut app_producers = Vec::new();
+        let app_chains = app_params
+            .iter()
+            .take(app_taps.len())
+            .map(|params| {
+                let (producer, consumer) = rtrb::RingBuffer::new(32);
+                app_producers.push(producer);
+                AppChain {
+                    chain: Chain::new(sample_rate, params),
+                    params: consumer,
+                }
+            })
+            .collect();
         let callback = Box::into_raw(Box::new(Callback {
-            chain: Chain::new(sample_rate, &make_params(sample_rate)),
+            chain: Chain::new(sample_rate, &main_params),
             params: consumer,
+            apps: app_chains,
             meters: meters.clone(),
             left,
             right,
@@ -155,8 +194,8 @@ impl Engine {
             )
         };
         if status == 0 {
-            // Only the tap is read: the output device's own inputs stay off.
-            if !devices::read_last_input_only(aggregate.id, proc_id) {
+            // Only the taps are read: the output device's own inputs stay off.
+            if !devices::read_last_inputs_only(aggregate.id, proc_id, all_taps.len()) {
                 eprintln!("could not limit audio input to the tap");
             }
             // With the tap set to start the aggregate, this waits until something plays.
@@ -173,9 +212,11 @@ impl Engine {
         Ok(Engine {
             aggregate,
             _tap: tap,
+            _app_taps: app_taps,
             proc_id,
             callback,
             params: producer,
+            app_params: app_producers,
             meters,
             output_device,
             sample_rate,
@@ -186,6 +227,12 @@ impl Engine {
     /// the caller should retry.
     pub fn send(&mut self, params: ChainParams) -> bool {
         self.params.push(params).is_ok()
+    }
+
+    /// The same for the app at `index` in the list the engine started with. Returns true
+    /// for an app it has no chain for.
+    pub fn send_app(&mut self, index: usize, params: ChainParams) -> bool {
+        self.app_params.get_mut(index).is_none_or(|p| p.push(params).is_ok())
     }
 }
 
@@ -308,15 +355,29 @@ fn process(callback: &mut Callback, input: &[AudioBuffer], output: &[AudioBuffer
         }
         callback.chain.set_params(&params);
     }
+    for app in &mut callback.apps {
+        let mut latest = None;
+        while let Ok(params) = app.params.pop() {
+            latest = Some(params);
+        }
+        if let Some(params) = latest {
+            app.chain.set_params(&params);
+        }
+    }
 
-    // The tap's stereo stream comes after any input streams of the output device itself.
+    // The taps' stereo streams come after any input streams of the output device itself:
+    // the main one, then one for each app.
     let in_channels = channel_count(input);
-    let (Some(in_l), Some(in_r)) = (
-        channel(input, in_channels.saturating_sub(2)),
-        channel(input, in_channels.saturating_sub(1)),
-    ) else {
+    let apps = if in_channels >= 2 * (1 + callback.apps.len()) { callback.apps.len() } else { 0 };
+    let first = in_channels.saturating_sub(2 * (1 + apps));
+    let (Some(in_l), Some(in_r)) = (channel(input, first), channel(input, first + 1)) else {
         return;
     };
+    let mut app_inputs: [Option<(Channel, Channel)>; MAX_APP_RULES] = [None; MAX_APP_RULES];
+    for (app, slot) in app_inputs.iter_mut().enumerate().take(apps) {
+        let at = first + 2 * (app + 1);
+        *slot = channel(input, at).zip(channel(input, at + 1));
+    }
     let Some(out_l) = channel(output, callback.left).or_else(|| channel(output, 0)) else {
         return;
     };
@@ -326,7 +387,9 @@ fn process(callback: &mut Callback, input: &[AudioBuffer], output: &[AudioBuffer
         .frames
         .min(in_r.frames)
         .min(out_l.frames)
-        .min(out_r.map_or(usize::MAX, |c| c.frames));
+        .min(out_r.map_or(usize::MAX, |c| c.frames))
+        .min(app_inputs.iter().flatten().map(|(l, r)| l.frames.min(r.frames)).min().unwrap_or(usize::MAX));
+    let sweeping = callback.sweep.as_ref().is_some_and(|sweep| !sweep.is_complete());
     let (mut in_peak, mut out_peak) = (0f32, 0f32);
     for i in 0..frames {
         // While a sweep plays, it replaces the tapped audio: the system is muted, so the
@@ -341,8 +404,18 @@ fn process(callback: &mut Callback, input: &[AudioBuffer], output: &[AudioBuffer
             },
         };
         unsafe {
-            let y = callback.chain.tick(x);
+            let mut y = callback.chain.tick(x);
             in_peak = in_peak.max(x[0].abs()).max(x[1].abs());
+            // Each app's audio through its own chain, mixed in. A sweep silences them all.
+            for (app, input) in callback.apps.iter_mut().zip(app_inputs) {
+                let Some((l, r)) = input else {
+                    continue;
+                };
+                let a = if sweeping { [0.0; 2] } else { [*l.data.add(i * l.stride), *r.data.add(i * r.stride)] };
+                let z = app.chain.tick(a);
+                in_peak = in_peak.max(a[0].abs()).max(a[1].abs());
+                y = [y[0] + z[0], y[1] + z[1]];
+            }
             out_peak = out_peak.max(y[0].abs()).max(y[1].abs());
             match out_r {
                 Some(out_r) => {
@@ -367,6 +440,7 @@ fn process(callback: &mut Callback, input: &[AudioBuffer], output: &[AudioBuffer
         }
     }
     callback.chain.flush_denormals();
+    callback.apps.iter_mut().for_each(|app| app.chain.flush_denormals());
     Meters::raise(&callback.meters.input, in_peak);
     Meters::raise(&callback.meters.output, out_peak);
 }
@@ -405,6 +479,7 @@ mod tests {
         let mut callback = Callback {
             chain: Chain::new(48_000.0, &ChainParams::from_state(&state, 48_000.0)),
             params: consumer,
+            apps: Vec::new(),
             meters: meters.clone(),
             left: 0,
             right: Some(1),
@@ -427,6 +502,74 @@ mod tests {
         producer.push(ChainParams::from_state(&state, 48_000.0)).unwrap();
         assert!(run(&mut callback, 10) > 0.1, "a new run plays");
         assert_eq!(meters.sweep_finished(), 0);
+    }
+
+    /// Parameters that turn the audio down by `db` and change nothing else, or, with None,
+    /// leave it alone.
+    fn gain(db: Option<f32>) -> ChainParams {
+        let mut state = crate::state::EqState::default();
+        state.bands.clear();
+        state.clip_protection = false;
+        match db {
+            Some(db) => state.preamp_db = db,
+            None => state.bypass = true,
+        }
+        ChainParams::from_state(&state, 48_000.0)
+    }
+
+    /// Runs one IO cycle of 512 frames with a constant level on each of the main tap and
+    /// the app taps, after the device's own two input channels, and returns the left output
+    /// at the end.
+    fn mix(callback: &mut Callback, levels: &[f32]) -> f32 {
+        let channels = 2 + 2 * levels.len();
+        let mut input = vec![0f32; 512 * channels];
+        for frame in input.chunks_mut(channels) {
+            for (tap, level) in levels.iter().enumerate() {
+                frame[2 + 2 * tap] = *level;
+                frame[3 + 2 * tap] = *level;
+            }
+        }
+        let mut output = vec![0f32; 1024];
+        let buffer = |data: &mut Vec<f32>, channels: usize| AudioBuffer {
+            mNumberChannels: channels as u32,
+            mDataByteSize: (data.len() * 4) as u32,
+            mData: data.as_mut_ptr().cast(),
+        };
+        let (i, o) = ([buffer(&mut input, channels)], [buffer(&mut output, 2)]);
+        silence(&o);
+        process(callback, &i, &o);
+        output[1022]
+    }
+
+    #[test]
+    fn each_app_plays_through_its_own_chain_and_is_mixed_in() {
+        let (_main, consumer) = rtrb::RingBuffer::new(4);
+        let (mut app_params, app_consumer) = rtrb::RingBuffer::new(4);
+        let mut callback = Callback {
+            // The main EQ halves the level; the app plays as it is.
+            chain: Chain::new(48_000.0, &gain(Some(-20.0 * 2f32.log10()))),
+            params: consumer,
+            apps: vec![AppChain { chain: Chain::new(48_000.0, &gain(None)), params: app_consumer }],
+            meters: Arc::new(Meters::default()),
+            left: 0,
+            right: Some(1),
+            sweep: None,
+            sample_rate: 48_000.0,
+        };
+        let near = |a: f32, b: f32| (a - b).abs() < 1e-3;
+        assert!(near(mix(&mut callback, &[0.4, 0.0]), 0.2), "the main tap through the main EQ");
+        assert!(near(mix(&mut callback, &[0.0, 0.3]), 0.3), "the app as it is");
+        assert!(near(mix(&mut callback, &[0.4, 0.3]), 0.5), "both, mixed");
+
+        // The app's preset changes on its own.
+        app_params.push(gain(Some(-20.0 * 4f32.log10()))).unwrap();
+        for _ in 0..40 {
+            mix(&mut callback, &[0.0, 0.4]);
+        }
+        assert!(near(mix(&mut callback, &[0.0, 0.4]), 0.1));
+
+        // With fewer channels than taps, the main tap is still the last pair.
+        assert!(near(mix(&mut callback, &[]), 0.0));
     }
 
     #[test]
