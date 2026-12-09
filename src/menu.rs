@@ -34,6 +34,10 @@ pub enum Command {
     OpenListen,
     SetCrossfeed(Crossfeed),
     ToggleLoudness,
+    /// Turn the ⌃⌥⌘ shortcuts on or off.
+    ToggleShortcuts,
+    /// Load the preset this many places on, from a shortcut.
+    StepPreset(isize),
 }
 
 /// Menu item id of the preset at an index: "preset:3".
@@ -41,7 +45,7 @@ const PRESET_ID: &str = "preset:";
 
 impl Command {
     /// Every command with a fixed menu item. Presets get theirs as they are created.
-    const FIXED: [Command; 30] = [
+    const FIXED: [Command; 31] = [
         Command::Undo,
         Command::Redo,
         Command::ToggleBypass,
@@ -71,6 +75,7 @@ impl Command {
         Command::SetCrossfeed(Crossfeed::Medium),
         Command::SetCrossfeed(Crossfeed::Strong),
         Command::ToggleLoudness,
+        Command::ToggleShortcuts,
         Command::Quit,
     ];
 
@@ -108,6 +113,9 @@ impl Command {
             Command::OpenListen => "listen".into(),
             Command::SetCrossfeed(level) => format!("crossfeed:{}", level.label().to_lowercase()),
             Command::ToggleLoudness => "loudness".into(),
+            Command::ToggleShortcuts => "shortcuts".into(),
+            // Shortcuts only; never a menu item.
+            Command::StepPreset(step) => format!("step-preset:{step}"),
         }
     }
 
@@ -144,6 +152,7 @@ pub struct MenuState {
     pub heavy: bool,
     pub crossfeed: Crossfeed,
     pub loudness: bool,
+    pub shortcuts: bool,
 }
 
 /// One checkable menu item per preset, with a separator after the built-in presets and
@@ -212,6 +221,7 @@ pub struct AppMenu {
     heavy: CheckMenuItem,
     preset_items: PresetItems,
     open_at_login: CheckMenuItem,
+    shortcuts: CheckMenuItem,
     /// Absent only if the menu bar item could not be created.
     tray: Option<Tray>,
     save_preset: MenuItem,
@@ -297,6 +307,13 @@ impl AppMenu {
         let headphones = item(Command::Preset(PresetAction::Headphones), "Headphone Correction…", None);
         let open_at_login =
             CheckMenuItem::with_id(Command::ToggleLogin.id(), "Open at Login", true, false, None);
+        let shortcuts = CheckMenuItem::with_id(
+            Command::ToggleShortcuts.id(),
+            "Global Shortcuts (⌃⌥⌘)",
+            true,
+            true,
+            None,
+        );
         // A custom Quit so settings are saved and audio is restored before exiting.
         let quit = item(Command::Quit, "Quit EQ", command_key(Code::KeyQ));
 
@@ -308,6 +325,7 @@ impl AppMenu {
                 &PredefinedMenuItem::about(Some("About EQ"), None),
                 &separator(),
                 &open_at_login,
+                &shortcuts,
                 &separator(),
                 &PredefinedMenuItem::hide(Some("Hide EQ")),
                 &PredefinedMenuItem::hide_others(None),
@@ -398,6 +416,7 @@ impl AppMenu {
             heavy,
             preset_items: PresetItems::default(),
             open_at_login,
+            shortcuts,
             tray: Tray::install()
                 .inspect_err(|error| eprintln!("could not add the menu bar item: {error}"))
                 .ok(),
@@ -441,6 +460,7 @@ impl AppMenu {
         self.per_device.set_checked(state.per_device);
         self.preset_items.check(state.active_preset);
         self.open_at_login.set_checked(state.open_at_login);
+        self.shortcuts.set_checked(state.shortcuts);
         self.compare.set_enabled(state.can_compare);
         self.smart.set_checked(state.smart);
         self.heavy.set_checked(state.heavy);
@@ -466,5 +486,20 @@ mod tray_command_tests {
         ids.sort();
         ids.dedup();
         assert_eq!(ids.len(), Command::FIXED.len());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn menu_ids_are_unique_and_read_back() {
+        for (i, command) in Command::FIXED.iter().enumerate() {
+            assert_eq!(Command::from_id(&command.id()), Some(*command));
+            assert!(Command::FIXED[i + 1..].iter().all(|other| other.id() != command.id()));
+        }
+        // Preset steps come from shortcuts only.
+        assert_eq!(Command::from_id(&Command::StepPreset(1).id()), None);
     }
 }

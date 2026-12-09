@@ -578,6 +578,9 @@ pub struct Settings {
     /// The window shows every band instead of the simple settings.
     #[serde(default)]
     pub show_bands: bool,
+    /// Whether the ⌃⌥⌘ shortcuts work from other apps.
+    #[serde(default = "enabled")]
+    pub global_shortcuts: bool,
 }
 
 /// Most marks kept for one output.
@@ -625,6 +628,7 @@ impl Default for Settings {
             headphones_checked: BTreeSet::new(),
             smart: Default::default(),
             show_bands: false,
+            global_shortcuts: true,
         }
     }
 }

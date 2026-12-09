@@ -104,6 +104,9 @@ output device and volume keys keep working as usual.
   under full scale, or how far over it goes, and offers the preamp that just fits. With
   clip protection off, the part of the curve that would clip is drawn in red.
 - **Bypass.** Switch the EQ off and on (⌘B) to compare with the original sound.
+- **Global shortcuts.** From any app, even with the window closed: ⌃⌥⌘B bypass, ⌃⌥⌘A
+  compare A/B, ⌃⌥⌘] and ⌃⌥⌘[ next and previous preset, ⌃⌥⌘E show EQ. Turn them off in
+  **EQ > Global Shortcuts**.
 - **Volume-matched A/B.** Click **Set A** to remember the sound, make your change, then
   flip between before and after (⌥⌘B). The louder side is turned down to match, so a
   change can't win, or lose, just for being louder. The curve shows A as a dashed line.
@@ -175,6 +178,7 @@ normal audio immediately.
 | Hear your EQ against the original | ⌘K, then Space to switch, or **Blind Test** |
 | Keep EQ running out of sight | Close the window; reopen it from the menu bar item or the Dock |
 | Start EQ when you log in | **EQ > Open at Login** |
+| Bypass or change preset from another app | ⌃⌥⌘B, ⌃⌥⌘] and ⌃⌥⌘[ |
 
 ## Troubleshooting
 

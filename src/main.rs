@@ -7,6 +7,7 @@ mod dsp;
 mod export;
 mod headphones;
 mod history;
+mod hotkeys;
 mod import;
 mod login;
 mod menu;
