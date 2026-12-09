@@ -159,15 +159,22 @@ pub fn window(ui: &mut Ui, settings: &mut Settings, selected: &mut Option<usize>
     let room = ui.available_height();
     // Room kept for the curve: a third, and never under 180 points unless the window is tiny.
     let keep = (room * 0.32).max(180.0).min(room * 0.6);
-    let (id, height) = if settings.show_bands { ("bands", EDITOR_HEIGHT) } else { ("cards", CARDS_HEIGHT) };
-    Panel::bottom(id)
+    let lower = Panel::bottom(if settings.show_bands { "bands" } else { "cards" })
         .frame(panel(Margin { left: 8, right: 16, top: 8, bottom: 12 }))
-        .show_separator_line(false)
-        .resizable(true)
-        .default_size(height.min(room - keep))
-        .min_size(200.0_f32.min(room - keep))
-        .max_size(room - keep)
-        .show(ui, |ui| {
+        .show_separator_line(false);
+    // The bands can be given more or less room by dragging. The cards take what they need,
+    // worked out afresh each frame, so a banner shown for a moment does not shrink them
+    // for good.
+    let lower = if settings.show_bands {
+        lower
+            .resizable(true)
+            .default_size(EDITOR_HEIGHT.min(room - keep))
+            .min_size(200.0_f32.min(room - keep))
+            .max_size(room - keep)
+    } else {
+        lower.resizable(false).exact_size(CARDS_HEIGHT.min(room - keep))
+    };
+    lower.show(ui, |ui| {
             if settings.show_bands {
                 controls::editor(ui, settings, selected, view, &mut requests);
             } else {
