@@ -7,6 +7,7 @@ use super::{AbView, Requests, format_balance, format_freq, format_gain, theme};
 use crate::dsp::effects::{Crossfeed, Effects, loudness_db};
 use crate::smart::FILTERS;
 use crate::state::{BASS_HZ_RANGE, EqState, SLIDER_MAX_DB, Settings, TREBLE_HZ_RANGE, snap_balance};
+use eframe::egui::scroll_area::ScrollBarVisibility;
 use eframe::egui::{Align, Frame, Layout, Margin, RichText, ScrollArea, Slider, Stroke, Ui};
 
 /// Room left beside a slider for its value.
@@ -49,7 +50,8 @@ pub fn show(ui: &mut Ui, settings: &mut Settings, view: &CardsView, requests: &m
                     });
                 });
         });
-    ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
+    // The bar stays in view, so cards below the fold read as more to scroll to.
+    ScrollArea::vertical().auto_shrink(false).scroll_bar_visibility(ScrollBarVisibility::AlwaysVisible).show(ui, |ui| {
         ui.columns(3, |columns| {
             group(&mut columns[0], "TONE", |ui| tone(ui, &mut settings.eq));
             group(&mut columns[1], "FIXES", |ui| {
