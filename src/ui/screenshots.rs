@@ -86,6 +86,15 @@ fn render(look: Theme, (mut settings, mut selected, sweep, reference): Scene) ->
             if !std::mem::replace(&mut installed, true) {
                 theme::install_default_accent(ui.ctx());
             }
+            // A plausible mix: bass and a vocal hump, falling off at the top.
+            let demo_spectrum: Vec<f32> = (0..crate::dsp::spectrum::POINTS)
+                .map(|i| {
+                    let octaves = (crate::dsp::spectrum::point_freq(i) / 20.0).log2();
+                    -34.0 + 6.0 * (-(octaves - 2.2).powi(2) / 1.5).exp() + 4.0 * (-(octaves - 6.8).powi(2)).exp()
+                        - 1.8 * (octaves - 6.0).max(0.0).powi(2)
+                        + 2.0 * (octaves * 7.3).sin() * (octaves * 2.1).cos()
+                })
+                .collect();
             let view = View {
                 level: Level { output_db: -14.0, clipped: false },
                 status: Status { text: "MacBook Pro Speakers · 48.0 kHz".into(), undo: false },
@@ -95,11 +104,13 @@ fn render(look: Theme, (mut settings, mut selected, sweep, reference): Scene) ->
                 sweep,
                 sweep_open: false,
                 sweep_ready: true,
+                volume_db: None,
                 ab: reference.as_ref().map(|reference| AbView {
                     hearing_a: false,
                     trims: crate::ab::Ab::new(reference).trims(&settings.eq, 48_000.0),
                     reference: reference.clone(),
                 }),
+                spectrum: sweep.is_none().then_some(demo_spectrum.as_slice()),
             };
             super::window(ui, &mut settings, &mut selected, &view);
             // macOS draws these over the transparent title bar.

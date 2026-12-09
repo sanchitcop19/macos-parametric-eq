@@ -3,10 +3,13 @@ use crate::appkit;
 use crate::audio::devices;
 use crate::audio::engine::Engine;
 use crate::dsp::chain::ChainParams;
+use crate::dsp::spectrum::{self, Spectrum};
 use crate::history::History;
+use crate::export;
 use crate::import;
 use crate::login;
 use crate::menu::{AppMenu, Command, MenuState};
+use crate::rules;
 use crate::state::{LoadProblem, MAX_BANDS, Mode, Settings};
 use crate::ui::controls::{Level, Status};
 use crate::ui::presets::{self, Dialog, Outcome, PresetAction};
@@ -18,6 +21,8 @@ use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 const DEVICE_POLL: Duration = Duration::from_millis(500);
+/// How often loudness compensation reads the volume, so it follows the volume keys.
+const VOLUME_POLL: Duration = Duration::from_millis(250);
 /// Frame interval while the meter moves. Otherwise the window wakes at the device poll.
 const METER_FRAME: Duration = Duration::from_millis(50);
 const ACCENT_POLL: Duration = Duration::from_secs(1);
@@ -47,8 +52,13 @@ struct Notice {
     undo: Option<u64>,
 }
 
+/// Apps playing through a preset of their own: each one's bundle ID and processes.
+type AppTaps = Vec<(String, Vec<AudioObjectID>)>;
+
 struct Running {
     engine: Engine,
+    /// The apps the engine taps apart from the rest, in the order of its app chains.
+    apps: AppTaps,
     /// The output device's own sample rate when the engine started.
     device_rate: Option<f64>,
     device_name: String,
@@ -60,6 +70,7 @@ struct Starting {
     receiver: mpsc::Receiver<Result<Running, String>>,
     device: AudioObjectID,
     rate: Option<f64>,
+    apps: AppTaps,
     since: Instant,
 }
 
@@ -96,6 +107,9 @@ pub struct App {
     /// The last save failed and the user has been told.
     save_failed: bool,
     last_device_poll: Option<Instant>,
+    /// The output's volume, read every [`VOLUME_POLL`] while loudness compensation is on.
+    volume_db: Option<f32>,
+    last_volume_poll: Option<Instant>,
     output_db: f32,
     clipped_at: Option<Instant>,
     /// When the engine first started, cleared once any audio arrives through the tap.
@@ -117,6 +131,13 @@ pub struct App {
     sweep_open: bool,
     /// The A/B comparison, once A has been set.
     ab: Option<Ab>,
+    /// The audio processes, for the apps with a preset of their own.
+    processes: devices::Processes,
+    /// Whether the Apps & Outputs panel is open, and what it offers to add.
+    rules_open: bool,
+    rule_choices: ui::rules::Choices,
+    /// The live spectrum drawn behind the curve.
+    spectrum: Spectrum,
 }
 
 impl App {
@@ -142,6 +163,8 @@ impl App {
             save_at: None,
             save_failed: false,
             last_device_poll: None,
+            volume_db: None,
+            last_volume_poll: None,
             output_db: -120.0,
             clipped_at: None,
             waiting_for_audio: None,
@@ -151,6 +174,10 @@ impl App {
             history: History::default(),
             sweep_open: false,
             ab: None,
+            processes: devices::Processes::default(),
+            rules_open: false,
+            rule_choices: ui::rules::Choices::default(),
+            spectrum: Spectrum::default(),
             menu: AppMenu::install(ctx)
                 .inspect_err(|error| eprintln!("could not build the menu bar: {error}"))
                 .ok(),
@@ -186,19 +213,23 @@ impl App {
             return;
         };
         let device_rate = devices::sample_rate(device);
+        // The engine restarts when an app with a preset of its own starts or stops playing.
+        let apps = if self.settings.rules.apps.is_empty() {
+            Vec::new()
+        } else {
+            rules::taps(&self.settings.rules, &self.processes.list())
+        };
         // A start waiting for an output that is no longer the default is dropped. Its thread
         // then cannot hand the engine over, and drops it as soon as the start returns.
         if let Some(starting) = &self.starting {
-            if starting.device == device && starting.rate == device_rate {
+            if starting.device == device && starting.rate == device_rate && starting.apps == apps {
                 return;
             }
             self.starting = None;
         }
-        if self
-            .running
-            .as_ref()
-            .is_some_and(|r| r.engine.output_device == device && r.device_rate == device_rate)
-        {
+        if self.running.as_ref().is_some_and(|r| {
+            r.engine.output_device == device && r.device_rate == device_rate && r.apps == apps
+        }) {
             return;
         }
         // An output that failed is tried again after a pause, not on every poll.
@@ -210,8 +241,10 @@ impl App {
             return;
         }
 
-        if let Some(uid) = devices::device_uid(device)
-            && self.settings.switch_device(&uid.to_string())
+        let uid = devices::device_uid(device).map(|uid| uid.to_string());
+        let switched = uid.as_deref().is_some_and(|uid| self.settings.current_device() != Some(uid));
+        if let Some(uid) = &uid
+            && self.settings.switch_device(uid)
         {
             // Each device has its own curve, so undo does not reach across the switch, and
             // an A remembered on another device's curve means nothing here.
@@ -220,6 +253,13 @@ impl App {
             self.notice = None;
             self.selected = None;
             self.mark_changed();
+        }
+        if switched
+            && let Some(rule) = uid.as_deref().and_then(|uid| self.settings.rules.output(uid))
+            && self.settings.active_preset.as_deref() == Some(&rule.preset)
+        {
+            let text = format!("Loaded \u{201c}{}\u{201d} for {}", rule.preset, rule.name);
+            self.notify(text);
         }
 
         // The old tap must be gone before a new one mutes the system again.
@@ -232,10 +272,18 @@ impl App {
         // it runs off the UI thread and the window stays responsive.
         let (sender, receiver) = mpsc::channel();
         let state = self.settings.eq.clone();
+        let app_states: Vec<_> = apps.iter().map(|(app, _)| self.settings.app_state(app)).collect();
+        let taps = apps.clone();
+        let (effects, volume_db) = (self.settings.effects, self.volume_db);
         std::thread::spawn(move || {
-            let started = Engine::start(device, |rate| ChainParams::from_state(&state, rate))
+            let processes: Vec<_> = taps.iter().map(|(_, processes)| processes.clone()).collect();
+            let started = Engine::start(device, &processes, |rate| {
+                let with_effects = |state| ChainParams::from_state(state, rate).with_effects(&effects, volume_db, rate);
+                (with_effects(&state), app_states.iter().map(with_effects).collect())
+            })
                 .map(|engine| Running {
                     engine,
+                    apps: taps,
                     device_rate,
                     device_name: devices::device_name(device).unwrap_or_else(|| "Output".into()),
                 });
@@ -245,6 +293,7 @@ impl App {
             receiver,
             device,
             rate: device_rate,
+            apps,
             since: Instant::now(),
         });
     }
@@ -310,6 +359,22 @@ impl App {
         self.output_db = self.output_db.max(20.0 * output.max(1e-6).log10());
     }
 
+    /// Analyses what played since the last frame, while the window shows the spectrum.
+    /// Otherwise the audio thread stops queueing it.
+    fn read_spectrum(&mut self, dt: f32) {
+        let on = !self.hidden && self.settings.show_spectrum;
+        let Some(running) = &mut self.running else {
+            return;
+        };
+        running.engine.meters.show_spectrum(on);
+        if on {
+            let rate = running.engine.sample_rate;
+            self.spectrum.update(&mut running.engine.spectrum, rate, dt);
+        } else {
+            self.spectrum.discard(&mut running.engine.spectrum);
+        }
+    }
+
     fn status(&self) -> Status {
         if let Some(notice) = &self.notice
             && notice.shown.elapsed() < notice.hold
@@ -353,12 +418,38 @@ impl App {
             let params = match &self.ab {
                 Some(ab) => ab.params(&self.settings.eq, rate),
                 None => ChainParams::from_state(&self.settings.eq, rate),
-            };
+            }
+            .with_effects(&self.settings.effects, self.volume_db, rate);
             self.unsent = !running.engine.send(params);
+            for (index, (app, _)) in running.apps.iter().enumerate() {
+                let params = ChainParams::from_state(&self.settings.app_state(app), rate)
+                    .with_effects(&self.settings.effects, self.volume_db, rate);
+                self.unsent |= !running.engine.send_app(index, params);
+            }
         }
         if self.save_at.is_some_and(|t| Instant::now() >= t) {
             self.save();
         }
+    }
+
+    /// Follows the output's volume while loudness compensation needs it.
+    fn read_volume(&mut self) {
+        if !self.settings.effects.loudness {
+            self.volume_db = None;
+            self.last_volume_poll = None;
+            return;
+        }
+        if self.last_volume_poll.is_some_and(|t| t.elapsed() < VOLUME_POLL) {
+            return;
+        }
+        self.last_volume_poll = Some(Instant::now());
+        let volume = devices::default_output_device().and_then(devices::volume_db);
+        // Only a change big enough to move the filters is sent.
+        let lift = |v: Option<f32>| v.map(crate::dsp::effects::loudness_db);
+        if lift(volume) != lift(self.volume_db) {
+            self.unsent = true;
+        }
+        self.volume_db = volume;
     }
 
     fn mark_changed(&mut self) {
@@ -409,6 +500,28 @@ impl App {
                     self.import(&path);
                 }
             }
+            PresetAction::Export => self.export(),
+        }
+    }
+
+    /// Saves the current sound as an Equalizer APO file, for other equalizers.
+    fn export(&mut self) {
+        let name = self.settings.active_preset.clone().unwrap_or_else(|| "EQ".into());
+        let Some(path) = rfd::FileDialog::new()
+            .set_title("Export for Equalizer APO, AutoEq, Peace or Wavelet")
+            .set_file_name(export::file_name(&name, self.settings.eq.mode))
+            .add_filter("Equalizer APO", &["txt"])
+            .save_file()
+        else {
+            return;
+        };
+        let text = export::equalizer_apo(&self.settings.eq, &name);
+        match std::fs::write(&path, text) {
+            Ok(()) => {
+                let file = path.file_name().map(|f| f.to_string_lossy().into_owned()).unwrap_or_default();
+                self.notify(format!("Exported “{file}”"));
+            }
+            Err(error) => self.notify_for(format!("Could not export: {error}"), WARNING_HOLD),
         }
     }
 
@@ -681,7 +794,9 @@ impl eframe::App for App {
         let dt = self.last_frame.elapsed().as_secs_f32();
         self.last_frame = Instant::now();
         self.follow_output_device();
+        self.read_volume();
         self.read_meters(dt);
+        self.read_spectrum(dt);
 
         if self.hidden {
             if !appkit::is_active() {
@@ -708,8 +823,11 @@ impl eframe::App for App {
             .running
             .as_ref()
             .is_some_and(|running| running.engine.meters.sweep_position().is_some());
-        let meter_moving = !self.hidden && (self.output_db > METER_FLOOR_DB || sweep_active);
-        ctx.request_repaint_after(if meter_moving { METER_FRAME } else { DEVICE_POLL });
+        let spectrum_falling = self.spectrum.levels().iter().any(|&db| db > spectrum::FLOOR_DB);
+        let meter_moving =
+            !self.hidden && (self.output_db > METER_FLOOR_DB || sweep_active || spectrum_falling);
+        let idle = if self.settings.effects.loudness { VOLUME_POLL } else { DEVICE_POLL };
+        ctx.request_repaint_after(if meter_moving { METER_FRAME } else { idle });
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
@@ -755,11 +873,13 @@ impl eframe::App for App {
             sweep,
             sweep_open: self.sweep_open,
             sweep_ready: self.running.is_some(),
+            volume_db: self.volume_db,
             ab: self.ab.as_ref().map(|ab| AbView {
                 hearing_a: ab.hearing_a,
                 trims: ab.trims(&self.settings.eq, self.sample_rate()),
                 reference: ab.reference.clone(),
             }),
+            spectrum: self.running.is_some().then(|| self.spectrum.levels()),
         };
         let (requests, _) = ui::window(ui, &mut self.settings, &mut self.selected, &view);
 
@@ -779,8 +899,17 @@ impl eframe::App for App {
         if let Some(open) = requests.sweep_panel {
             self.sweep_open = open;
         }
+        self.rules_open |= requests.rules_panel;
+        if self.rules_open {
+            let current = self.settings.current_device().map(str::to_owned);
+            let (settings, choices) = (&mut self.settings, &mut self.rule_choices);
+            ui::rules::show(ui.ctx(), &mut self.rules_open, settings, choices, current.as_deref());
+        }
         if let Some(request) = requests.ab {
             self.ab_request(request);
+        }
+        if let Some(on) = requests.spectrum {
+            self.settings.show_spectrum = on;
         }
         if let Some(dialog) = &mut self.dialog
             && let Some(outcome) = dialog.show(ui.ctx(), &mut self.settings)

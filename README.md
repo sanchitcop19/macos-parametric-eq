@@ -41,6 +41,9 @@ output device and volume keys keep working as usual.
 - **Interactive curve.** Drag a band to set frequency and gain, scroll to change Q,
   double-click to add a band, right-click to change its type or invert its gain. Values
   snap to round numbers as you drag, and the arrow keys nudge the selected band.
+- **Live spectrum.** A real-time analyzer behind the curve shows what is playing, after
+  the EQ, so you can see the boomy bass or harsh treble you are about to tame. Switch it
+  off with the **Spectrum** button in the corner of the graph.
 - **Frequency sweep.** Play a sine sweep through the EQ, in place of system audio, to
   hear resonances in your speakers or headphones. Logarithmic or linear, with its range,
   length and level in the panel next to the Sweep switch. The curve marks where it is,
@@ -56,11 +59,25 @@ output device and volume keys keep working as usual.
   your presets to rename or delete it. Applying a preset can be undone.
 - **A curve for each output.** Speakers and headphones each remember their own EQ and get
   it back when you switch to them. Turn this off under Equalizer to use one curve everywhere.
+- **A preset for each app.** In **Apps & Outputs**, give an app its own preset, or none,
+  so Spotify can play through one curve while a Zoom call stays flat. Everything else
+  plays through the main EQ. Up to 8 apps. Safari plays through a system helper, so it
+  can't have its own preset.
+- **Presets that load with an output.** Choose a preset for an output in **Apps &
+  Outputs**, and it loads whenever that output is chosen, such as when your headphones
+  connect. It wins over the curve the output kept last time.
 - **AutoEq import.** Load a headphone correction from [AutoEq](https://autoeq.app), or any
   Equalizer APO `ParametricEQ.txt` file, as a preset. Importing never replaces a preset you
   already have: a name in use gets a number.
+- **Export.** **Presets > Export…** writes the current sound as an Equalizer APO file
+  (ParametricEQ, or GraphicEQ in graphic mode), which Peace, Wavelet, AutoEq and most other
+  equalizers read, bass and treble included.
 - **Stays in the menu bar.** Close the window and the EQ keeps running. Switch presets or
   bypass it from the menu bar item, and optionally open it at login.
+- **Headphone crossfeed.** Off, Light, Medium or Strong (bs2b): each ear hears a little of
+  the other channel, as with speakers, so hard-panned mixes are less tiring on headphones.
+- **Loudness compensation.** Lifts bass and a little treble as you turn the system volume
+  down, so music keeps its body at low levels, and stays flat near full volume.
 - **Clip protection.** A limiter turns the output down for a moment when boosts would
   push it past full scale, so it never distorts. On by default, with a checkbox under the
   band list.
@@ -120,12 +137,16 @@ normal audio immediately.
 | Reset a slider, bass, treble, balance or the preamp | Double-click it |
 | Compare with the original sound | Toggle **Equalizer**, or press ⌘B |
 | Compare before and after a change | Click **Set A**, make your change, then press ⌥⌘B; the louder one is turned down to match |
+| Show or hide the live spectrum | Click **Spectrum** in the graph's top right corner |
 | Find resonances | Toggle **Sweep**; set its range, length and level with the arrow next to it |
 | Mark a peak while sweeping | Press Space or M when it rings; click the pin to add a cut, right-click to remove it |
 | Undo, redo | ⌘Z, ⇧⌘Z |
 | Save the curve as a preset | Choose **Save As…** from the preset menu, or press ⇧⌘S |
 | Update the current preset | ⌘S |
+| Give an app its own preset | **Apps & Outputs > Add app…**, then choose its preset |
+| Load a preset when headphones connect | **Apps & Outputs > Add output…**, then choose its preset |
 | Import an AutoEq file | **Presets > Import…**, or drop the `.txt` file on the window |
+| Use your curve in another equalizer | **Presets > Export…** |
 | Keep EQ running out of sight | Close the window; reopen it from the menu bar item or the Dock |
 | Start EQ when you log in | **EQ > Open at Login** |
 

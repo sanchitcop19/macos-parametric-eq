@@ -1,4 +1,6 @@
 use super::biquad::{BiquadState, Coeffs};
+use super::crossfeed::{Bs2b, Crossfeeder};
+use super::effects::{Effects, loudness_filters};
 use super::stages::{MAX_STAGES, Stages, balance_db};
 use super::sweep::SweepParams;
 use crate::state::EqState;
@@ -24,6 +26,9 @@ pub struct ChainParams {
     /// A diagnostic sweep being played right now, if any. The audio thread generates
     /// its samples instead of using the tapped audio.
     pub sweep: Option<SweepParams>,
+    /// Loudness compensation's bass and treble shelves, run after the curve.
+    pub loudness: [Coeffs; 2],
+    pub crossfeed: Option<Bs2b>,
 }
 
 impl ChainParams {
@@ -37,7 +42,17 @@ impl ChainParams {
             bypass: state.bypass,
             limit: state.clip_protection,
             sweep,
+            loudness: [Coeffs::IDENTITY; 2],
+            crossfeed: None,
         }
+    }
+
+    /// The same, with crossfeed and loudness compensation for a system volume of
+    /// `volume_db`, when known.
+    pub fn with_effects(mut self, effects: &Effects, volume_db: Option<f32>, sample_rate: f64) -> Self {
+        self.loudness = loudness_filters(effects.loudness, volume_db, sample_rate);
+        self.crossfeed = effects.crossfeed.filters(sample_rate);
+        self
     }
 
     /// The same, turned down by `db`, as an A/B does to its louder side. The audio thread
@@ -65,6 +80,12 @@ pub struct Chain {
     /// 1.0 = fully processed, 0.0 = bypassed.
     wet: f64,
     wet_target: f64,
+    loudness: [Coeffs; 2],
+    loudness_target: [Coeffs; 2],
+    loudness_state: [[BiquadState; 2]; 2],
+    /// Whether the loudness shelves run: off once they have settled flat.
+    loudness_on: bool,
+    crossfeed: Crossfeeder,
     limit: bool,
     /// Gain the limiter is applying, 1.0 when it is idle.
     limit_gain: f64,
@@ -88,6 +109,11 @@ impl Chain {
             gain_target: params.gain,
             wet,
             wet_target: wet,
+            loudness: params.loudness,
+            loudness_target: params.loudness,
+            loudness_state: [[BiquadState::default(); 2]; 2],
+            loudness_on: params.loudness != [Coeffs::IDENTITY; 2],
+            crossfeed: Crossfeeder::new(params.crossfeed),
             limit: params.limit,
             limit_gain: 1.0,
             k_release: 1.0 - (-1.0 / (LIMIT_RELEASE_SECONDS * sample_rate)).exp(),
@@ -105,6 +131,9 @@ impl Chain {
         self.gain_target = params.gain;
         self.wet_target = if params.bypass { 0.0 } else { 1.0 };
         self.limit = params.limit;
+        self.loudness_target = params.loudness;
+        self.loudness_on |= params.loudness != [Coeffs::IDENTITY; 2];
+        self.crossfeed.set(params.crossfeed);
         self.settled = false;
     }
 
@@ -113,24 +142,38 @@ impl Chain {
         if !self.settled {
             self.smooth();
         }
-        let mut out = [0f64; 2];
+        let mut dry = [0f64; 2];
+        let mut wet = [0f64; 2];
         for ch in 0..2 {
             // Any app can play a NaN or an infinity. In the filters' feedback it would stay
             // for good, so it plays as silence instead.
-            let dry = Some(input[ch] as f64).filter(|x| x.is_finite()).unwrap_or(0.0);
-            let mut x = dry * self.gain[ch];
+            dry[ch] = Some(input[ch] as f64).filter(|x| x.is_finite()).unwrap_or(0.0);
+            let mut x = dry[ch] * self.gain[ch];
             for (state, coeffs) in self.state[ch][..self.active]
                 .iter_mut()
                 .zip(&self.current[..self.active])
             {
                 x = state.tick(coeffs, x);
             }
+            if self.loudness_on {
+                for (state, coeffs) in self.loudness_state[ch].iter_mut().zip(&self.loudness) {
+                    x = state.tick(coeffs, x);
+                }
+            }
             if !x.is_finite() {
                 // Nothing finite should get here, but if it does, the filters start afresh.
                 self.state[ch] = [BiquadState::default(); MAX_STAGES];
-                x = dry;
+                self.loudness_state[ch] = [BiquadState::default(); 2];
+                x = dry[ch];
             }
-            out[ch] = dry + self.wet * (x - dry);
+            wet[ch] = x;
+        }
+        if self.crossfeed.active() {
+            wet = self.crossfeed.tick(wet, self.k_sample);
+        }
+        let mut out = [0f64; 2];
+        for ch in 0..2 {
+            out[ch] = dry[ch] + self.wet * (wet[ch] - dry[ch]);
         }
         if self.limit || self.limit_gain < 1.0 {
             self.limit(&mut out);
@@ -144,6 +187,10 @@ impl Chain {
         for state in &mut self.state {
             state[..self.active].iter_mut().for_each(BiquadState::flush);
         }
+        for state in &mut self.loudness_state {
+            state.iter_mut().for_each(BiquadState::flush);
+        }
+        self.crossfeed.flush_denormals();
     }
 
     /// Turns both channels down together the instant a peak would pass the ceiling, then
@@ -181,6 +228,9 @@ impl Chain {
         for (cur, tgt) in self.current[..self.active].iter_mut().zip(&self.target) {
             max_diff = max_diff.max(cur.approach(tgt, self.k_control));
         }
+        for (cur, tgt) in self.loudness.iter_mut().zip(&self.loudness_target) {
+            max_diff = max_diff.max(cur.approach(tgt, self.k_control));
+        }
         for ch in 0..2 {
             max_diff = max_diff.max((self.gain_target[ch] - self.gain[ch]).abs());
         }
@@ -189,6 +239,11 @@ impl Chain {
             self.current = self.target;
             self.gain = self.gain_target;
             self.wet = self.wet_target;
+            self.loudness = self.loudness_target;
+            if self.loudness == [Coeffs::IDENTITY; 2] && self.loudness_on {
+                self.loudness_on = false;
+                self.loudness_state = [[BiquadState::default(); 2]; 2];
+            }
             // Stages no longer in use are identity filters by now. Clear them so they
             // start from silence when they come back.
             for state in &mut self.state {
@@ -204,6 +259,7 @@ impl Chain {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::dsp::effects::Crossfeed;
     use crate::state::{Band, FilterKind, Mode};
 
     const FS: f64 = 48_000.0;
@@ -279,6 +335,51 @@ mod tests {
         let mut chain = Chain::new(FS, &params);
         for i in 0..4_800 {
             let x = [sine(i, 441.0), sine(i, 3_000.0)];
+            assert_eq!(chain.tick(x), x);
+        }
+    }
+
+    fn flat() -> EqState {
+        EqState { clip_protection: false, ..EqState::default() }
+    }
+
+    #[test]
+    fn crossfeed_sends_a_hard_left_bass_to_the_right_and_switches_off_cleanly() {
+        let effects = Effects { crossfeed: Crossfeed::Medium, loudness: false };
+        let mut chain = Chain::new(FS, &ChainParams::from_state(&flat(), FS).with_effects(&effects, None, FS));
+        let mut right = 0f32;
+        for i in 0..48_000 {
+            let y = chain.tick([sine(i, 80.0), 0.0]);
+            right = right.max(y[1].abs());
+        }
+        assert!(right > 0.06, "{right}");
+        // Off again, the chain glides back to passing audio through untouched.
+        chain.set_params(&ChainParams::from_state(&flat(), FS).with_effects(&Effects::default(), None, FS));
+        steady_peak(&mut chain, 80.0, 48_000, 1);
+        assert_eq!(chain.tick([0.25, -0.125]), [0.25, -0.125]);
+    }
+
+    #[test]
+    fn loudness_lifts_bass_at_low_volume_and_lets_go_at_full_volume() {
+        let effects = Effects { crossfeed: Crossfeed::Off, loudness: true };
+        let quiet = ChainParams::from_state(&flat(), FS).with_effects(&effects, Some(-40.0), FS);
+        let mut chain = Chain::new(FS, &quiet);
+        let peak = steady_peak(&mut chain, 30.0, 96_000, 9_600);
+        let db = 20.0 * (peak / 0.25).log10();
+        assert!(db > 6.0 && db < 10.0, "{db}");
+        let loud = ChainParams::from_state(&flat(), FS).with_effects(&effects, Some(0.0), FS);
+        chain.set_params(&loud);
+        steady_peak(&mut chain, 30.0, 48_000, 1);
+        assert_eq!(chain.tick([0.25, -0.125]), [0.25, -0.125]);
+    }
+
+    #[test]
+    fn bypass_skips_the_effects_too() {
+        let effects = Effects { crossfeed: Crossfeed::Strong, loudness: true };
+        let state = EqState { bypass: true, ..flat() };
+        let mut chain = Chain::new(FS, &ChainParams::from_state(&state, FS).with_effects(&effects, Some(-50.0), FS));
+        for i in 0..4_800 {
+            let x = [sine(i, 100.0), 0.0];
             assert_eq!(chain.tick(x), x);
         }
     }

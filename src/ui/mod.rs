@@ -2,6 +2,7 @@ pub mod controls;
 pub mod curve;
 pub mod graphic;
 pub mod presets;
+pub mod rules;
 #[cfg(test)]
 mod screenshots;
 pub mod theme;
@@ -68,8 +69,12 @@ pub struct Requests {
     pub undo: bool,
     /// Whether the sweep settings panel should be open.
     pub sweep_panel: Option<bool>,
+    /// The Apps & Outputs panel should open.
+    pub rules_panel: bool,
     /// Something done with the A/B comparison.
     pub ab: Option<AbRequest>,
+    /// Show or hide the spectrum.
+    pub spectrum: Option<bool>,
 }
 
 /// What can be asked of the A/B comparison from the window.
@@ -93,7 +98,7 @@ pub struct AbView {
 }
 
 /// What the window shows besides the settings it edits.
-pub struct View {
+pub struct View<'a> {
     pub level: Level,
     pub status: Status,
     /// Nothing has come through the tap for a while, so the window says how to allow it.
@@ -111,6 +116,10 @@ pub struct View {
     pub sweep_ready: bool,
     /// The A/B comparison, once A has been set.
     pub ab: Option<AbView>,
+    /// The live spectrum, one level in dB per point, while it is shown and audio runs.
+    pub spectrum: Option<&'a [f32]>,
+    /// The output's volume in dB, read while loudness compensation is on.
+    pub volume_db: Option<f32>,
 }
 
 /// Lays out the window: the top bar, the curve, and the bands or sliders under it. Returns
@@ -143,16 +152,19 @@ pub fn window(ui: &mut Ui, settings: &mut Settings, selected: &mut Option<usize>
         .default_size(EDITOR_HEIGHT)
         .min_size(200.0)
         .show(ui, |ui| {
-            controls::editor(ui, &mut settings.eq, selected, view.ab.as_ref(), &mut requests);
+            controls::editor(ui, &mut settings.eq, &mut settings.effects, selected, view, &mut requests);
         });
     let curve = CentralPanel::default()
         .frame(panel(Margin { left: 16, right: 16, top: 4, bottom: 4 }))
         .show(ui, |ui| {
+            let spectrum_on = settings.show_spectrum;
             let (eq, marks) = settings.eq_and_marks();
             let overlays = curve::Overlays {
                 sweep: view.sweep,
                 marks,
                 reference: view.ab.as_ref().map(|ab| (&ab.reference, ab.hearing_a)),
+                spectrum: view.spectrum,
+                spectrum_on,
             };
             curve::show(ui, eq, selected, view.sample_rate, view.keys, overlays, &mut requests);
         })
@@ -359,7 +371,9 @@ mod mark_tests {
                 sweep: Some((1_000.0, progress)),
                 sweep_open: false,
                 sweep_ready: true,
+                volume_db: None,
                 ab: None,
+                spectrum: None,
             };
             curve = super::window(ui, settings, &mut selected, &view).1;
         });
@@ -425,7 +439,9 @@ mod ab_tests {
                         sweep: None,
                         sweep_open: false,
                         sweep_ready: true,
+                        volume_db: None,
                         ab: ab.as_ref().map(|ab| AbView { reference: ab.reference.clone(), ..*ab }),
+                        spectrum: None,
                     };
                     let (requests, _) = super::window(ui, settings, &mut None, &view);
                     if requests.ab.is_some() {
@@ -553,7 +569,9 @@ mod frame_tests {
                     sweep: None,
                     sweep_open: false,
                     sweep_ready: true,
+                    volume_db: None,
                     ab: None,
+                    spectrum: None,
                 };
                 curve_height = super::window(ui, settings, selected, &view).1.height();
             });

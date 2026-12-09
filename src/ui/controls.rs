@@ -4,6 +4,7 @@ use super::{
     AbRequest, AbView, FULL_MESSAGE, GRAPH_HOVER, LIST_HOVER, OVER_THRESHOLD_DB, Requests, View, display_order, format_balance, format_freq,
     format_gain, graphic, parse_freq, parse_gain,
 };
+use crate::dsp::effects::{Crossfeed, Effects, loudness_db};
 use crate::dsp::graphic::COUNTS;
 use crate::dsp::response;
 use crate::state::{
@@ -96,6 +97,13 @@ pub fn top_bar(ui: &mut Ui, settings: &mut Settings, view: &View, requests: &mut
 
         ui.add_space(8.0);
         requests.preset = presets::picker(ui, settings);
+        if ui
+            .button("Apps & Outputs")
+            .on_hover_text("Give apps their own preset, and load presets when headphones connect")
+            .clicked()
+        {
+            requests.rules_panel = true;
+        }
 
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             // The device name gives way first when the window is narrow.
@@ -328,11 +336,13 @@ fn row_frame(fill: Color32) -> Frame {
 pub fn editor(
     ui: &mut Ui,
     state: &mut EqState,
+    effects: &mut Effects,
     selected: &mut Option<usize>,
-    ab: Option<&AbView>,
+    view: &View,
     requests: &mut Requests,
 ) {
     let p = &theme::palette(ui);
+    let ab = view.ab.as_ref();
     row_frame(Color32::TRANSPARENT).show(ui, |ui| {
         ui.horizontal(|ui| {
             let parametric = state.mode == Mode::Parametric;
@@ -391,6 +401,9 @@ pub fn editor(
             });
             row_frame(Color32::TRANSPARENT).show(ui, |ui| {
                 ui.horizontal(|ui| tone(ui, state));
+            });
+            row_frame(Color32::TRANSPARENT).show(ui, |ui| {
+                ui.horizontal(|ui| effects_row(ui, effects, view.volume_db));
             });
         });
     CentralPanel::default().frame(Frame::NONE).show(ui, |ui| match state.mode {
@@ -517,6 +530,39 @@ fn tone(ui: &mut Ui, state: &mut EqState) {
         state.balance = 0.0;
     }
     state.balance = snap_balance(state.balance);
+}
+
+/// Crossfeed and loudness compensation, which stay on whatever preset or output plays.
+fn effects_row(ui: &mut Ui, effects: &mut Effects, volume_db: Option<f32>) {
+    let p = &theme::palette(ui);
+    ui.label(RichText::new("Crossfeed").color(p.secondary)).on_hover_text(
+        "For headphones: lets each ear hear a little of the other side, as with speakers, \
+         so hard-panned mixes tire you less. Off for speakers.",
+    );
+    for option in Crossfeed::ALL {
+        let hint = match option {
+            Crossfeed::Off => "Each ear hears its own channel only",
+            Crossfeed::Light => "A touch of the other side (700 Hz, 4.5 dB)",
+            Crossfeed::Medium => "Close to speakers in a room (700 Hz, 6 dB)",
+            Crossfeed::Strong => "Most like speakers, narrowest (650 Hz, 9.5 dB)",
+        };
+        ui.selectable_value(&mut effects.crossfeed, option, option.label()).on_hover_text(hint);
+    }
+    ui.add_space(16.0);
+    ui.checkbox(&mut effects.loudness, "Loudness").on_hover_text(
+        "Lifts bass and a little treble as you turn the volume down, since the ear hears both \
+         less at low levels. Flat near full volume.",
+    );
+    if effects.loudness {
+        let text = match volume_db {
+            Some(db) => match loudness_db(db) {
+                (bass, _) if bass > 0.0 => format!("Bass {}", format_gain(bass)),
+                _ => "Flat at this volume".to_owned(),
+            },
+            None => "This output has no volume control".to_owned(),
+        };
+        ui.label(RichText::new(text).color(p.secondary));
+    }
 }
 
 /// "L 30", "R 30", "Centre", or a number from -100 (left) to 100 (right).
