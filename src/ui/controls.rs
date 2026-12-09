@@ -161,7 +161,7 @@ fn headroom(ui: &mut Ui, state: &mut EqState, sample_rate: f64, p: &Palette) {
 }
 
 /// A compact on/off switch in the system style.
-fn switch(ui: &mut Ui, name: &'static str, on: &mut bool, p: &Palette) -> Response {
+pub(crate) fn switch(ui: &mut Ui, name: &'static str, on: &mut bool, p: &Palette) -> Response {
     let (rect, mut response) = ui.allocate_exact_size(vec2(34.0, 20.0), Sense::click());
     if response.clicked() {
         *on = !*on;
