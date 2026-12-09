@@ -492,6 +492,8 @@ mod mode_tests {
                         sweep_open: false,
                         sweep_ready: true,
                         ab: None,
+                        volume_db: None,
+                        spectrum: None,
                     };
                     super::window(ui, settings, &mut None, &view);
                 },
