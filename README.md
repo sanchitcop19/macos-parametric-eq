@@ -69,6 +69,9 @@ output device and volume keys keep working as usual.
 - **AutoEq import.** Load a headphone correction from [AutoEq](https://autoeq.app), or any
   Equalizer APO `ParametricEQ.txt` file, as a preset. Importing never replaces a preset you
   already have: a name in use gets a number.
+- **Export.** **Presets > Export…** writes the current sound as an Equalizer APO file
+  (ParametricEQ, or GraphicEQ in graphic mode), which Peace, Wavelet, AutoEq and most other
+  equalizers read, bass and treble included.
 - **Stays in the menu bar.** Close the window and the EQ keeps running. Switch presets or
   bypass it from the menu bar item, and optionally open it at login.
 - **Headphone crossfeed.** Off, Light, Medium or Strong (bs2b): each ear hears a little of
@@ -143,6 +146,7 @@ normal audio immediately.
 | Give an app its own preset | **Apps & Outputs > Add app…**, then choose its preset |
 | Load a preset when headphones connect | **Apps & Outputs > Add output…**, then choose its preset |
 | Import an AutoEq file | **Presets > Import…**, or drop the `.txt` file on the window |
+| Use your curve in another equalizer | **Presets > Export…** |
 | Keep EQ running out of sight | Close the window; reopen it from the menu bar item or the Dock |
 | Start EQ when you log in | **EQ > Open at Login** |
 

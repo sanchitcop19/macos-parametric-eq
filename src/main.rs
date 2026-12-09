@@ -3,6 +3,7 @@ mod app;
 mod appkit;
 mod audio;
 mod dsp;
+mod export;
 mod history;
 mod import;
 mod login;
