@@ -1,0 +1,65 @@
+# Publishes every push to main as a release tagged build-N, with EQ.zip and its checksum.
+# Installed copies (scripts/install.sh) check these releases and update themselves; see
+# src/update.rs. Only the newest few build releases are kept.
+#
+# Builds are signed ad hoc here. The installer and the updater re-sign each one with a
+# certificate made on the user's Mac (scripts/local-sign.sh).
+name: Build release
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: auto-release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: macos-latest
+    env:
+      EQ_BUILD: ${{ github.run_number }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install Rust
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+          rustup target add aarch64-apple-darwin x86_64-apple-darwin
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Build
+        run: ./scripts/bundle.sh --zip
+
+      - name: Check the bundle
+        run: |
+          codesign --verify --strict --verbose=2 target/EQ.app
+          target/EQ.app/Contents/MacOS/eq --version | grep -q "(build $EQ_BUILD)"
+          cat target/EQ.zip.sha256
+
+      - name: Publish
+        run: |
+          tag="build-$EQ_BUILD"
+          version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n 1)
+          notes="EQ $version, build $EQ_BUILD, from $(git log -1 --format='%h %s')"
+          if gh release view "$tag" >/dev/null 2>&1; then
+            gh release upload "$tag" target/EQ.zip target/EQ.zip.sha256 --clobber
+          else
+            gh release create "$tag" target/EQ.zip target/EQ.zip.sha256 \
+              --target "$GITHUB_SHA" --title "Build $EQ_BUILD" --notes "$notes" --latest
+          fi
+
+      - name: Remove old build releases
+        run: |
+          gh release list --limit 100 --json tagName --jq '.[].tagName' |
+            grep '^build-[0-9]*$' | sort -t- -k2 -n -r | tail -n +11 |
+            while read -r old; do
+              gh release delete "$old" --cleanup-tag --yes
+            done
