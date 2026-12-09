@@ -20,7 +20,9 @@ concurrency:
 
 jobs:
   release:
-    runs-on: macos-latest
+    # Intel, as in CI: arm64 Macs were too few to pick up these jobs, so every build
+    # was cancelled after waiting and no update was ever published.
+    runs-on: macos-15-intel
     env:
       EQ_BUILD: ${{ github.run_number }}
       GH_TOKEN: ${{ github.token }}
