@@ -15,10 +15,44 @@ pub fn hide() {
     }
 }
 
-/// Brings EQ to the foreground.
+/// Brings EQ to the foreground, with its windows.
+///
+/// EQ closes to the menu bar by hiding itself (see `hide`), and a hidden app's windows stay
+/// out of sight even once told to show. So it unhides first: `activate` alone can be
+/// declined from the background, as after a click on the menu bar icon, which left the
+/// panel hidden.
 pub fn activate() {
+    record("unhide");
+    record("activate");
     if let Some(app) = app() {
-        app.activate();
+        app.unhideWithoutActivation();
+        // `activate` asks politely and macOS can refuse it; a click on EQ's own menu bar
+        // icon is reason enough to come forward.
+        #[allow(deprecated)]
+        app.activateIgnoringOtherApps(true);
+    }
+}
+
+#[cfg(test)]
+thread_local! {
+    static CALLS: std::cell::RefCell<Vec<&'static str>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// Notes a call, so tests can check what was asked of AppKit and in what order.
+fn record(_call: &'static str) {
+    #[cfg(test)]
+    CALLS.with(|calls| calls.borrow_mut().push(_call));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn coming_forward_unhides_eq_before_activating_it() {
+        CALLS.with(|calls| calls.borrow_mut().clear());
+        activate();
+        CALLS.with(|calls| assert_eq!(*calls.borrow(), ["unhide", "activate"]));
     }
 }
 
