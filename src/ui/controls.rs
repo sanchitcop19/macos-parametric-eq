@@ -752,7 +752,7 @@ fn band_row(
     let delete = ui
         .add_sized(
             [ROW_HEIGHT, ROW_HEIGHT],
-            Button::new(RichText::new("\u{00d7}").color(p.secondary)).frame(false),
+            Button::new(RichText::new("\u{2212}").color(p.secondary)).frame(false),
         )
         .on_hover_text("Delete Band")
         .clicked();
