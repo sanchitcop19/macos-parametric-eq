@@ -7,6 +7,7 @@ use crate::dsp::spectrum::{self, Spectrum};
 use crate::history::History;
 use crate::export;
 use crate::headphones::{self, Headphone};
+use crate::hotkeys::{self, Hotkeys};
 use crate::import;
 use crate::login;
 use crate::menu::{AppMenu, Command, MenuState};
@@ -151,6 +152,8 @@ pub struct App {
     history: History,
     /// Absent only if the menu bar could not be built.
     menu: Option<AppMenu>,
+    /// Absent only if the system would not take shortcuts at all.
+    hotkeys: Option<Hotkeys>,
     open_at_login: bool,
     /// The window is closed and EQ is running from the menu bar.
     hidden: bool,
@@ -239,6 +242,9 @@ impl App {
             tray_clicks: tray::clicks(ctx),
             menu: AppMenu::install(ctx)
                 .inspect_err(|error| eprintln!("could not build the menu bar: {error}"))
+                .ok(),
+            hotkeys: Hotkeys::install(ctx)
+                .inspect_err(|error| eprintln!("could not set up global shortcuts: {error}"))
                 .ok(),
         }
     }
@@ -560,6 +566,19 @@ impl App {
         self.volume_db = volume;
     }
 
+    /// Registers the ⌃⌥⌘ shortcuts while they are switched on, and says which another app
+    /// already holds.
+    fn sync_shortcuts(&mut self) {
+        let Some(hotkeys) = &mut self.hotkeys else {
+            return;
+        };
+        let taken = hotkeys.set_enabled(self.settings.global_shortcuts);
+        if !taken.is_empty() {
+            let names: Vec<&str> = taken.iter().map(|name| name.split("  ").next().unwrap_or(name)).collect();
+            self.notify_for(format!("Another app already uses {}", names.join(", ")), WARNING_HOLD);
+        }
+    }
+
     fn mark_changed(&mut self) {
         self.unsent = true;
         self.save_at = Some(Instant::now() + SAVE_DELAY);
@@ -867,6 +886,17 @@ impl App {
     /// span this call, and `gesture_active` keeps it from ending the drag's undo step.
     fn run_commands(&mut self, ctx: &egui::Context, gesture_active: bool) {
         let mut commands = self.menu.as_mut().map(AppMenu::take_commands).unwrap_or_default();
+        commands.extend(self.hotkeys.as_ref().map(Hotkeys::take_commands).unwrap_or_default());
+        // A preset step becomes the preset it lands on.
+        let count = self.settings.all_presets().count();
+        for command in &mut commands {
+            if let Command::StepPreset(step) = *command {
+                *command = match hotkeys::step_preset(self.settings.active_index(), count, step) {
+                    Some(index) => Command::Preset(PresetAction::Select(index)),
+                    None => Command::StepPreset(0),
+                };
+            }
+        }
         if std::mem::take(&mut self.undo_requested) {
             commands.insert(0, Command::Undo);
         }
@@ -962,7 +992,8 @@ impl App {
                 Command::ToggleLoudness => {
                     self.settings.effects.loudness = !self.settings.effects.loudness;
                 }
-                Command::Undo | Command::Redo => {}
+                Command::ToggleShortcuts => self.settings.global_shortcuts = !self.settings.global_shortcuts,
+                Command::Undo | Command::Redo | Command::StepPreset(_) => {}
             }
         }
         self.finish_edits(&before, gesture_active);
@@ -1029,6 +1060,7 @@ impl App {
             can_save_preset: own.is_some() && self.settings.is_modified(),
             can_change_preset: own.is_some(),
             open_at_login: self.open_at_login,
+            shortcuts: self.settings.global_shortcuts,
             can_compare: self.ab.is_some(),
             smart: self.settings.smart.enabled,
             heavy: self.settings.smart.heavy,
@@ -1179,6 +1211,7 @@ impl eframe::App for App {
         self.last_frame = Instant::now();
         self.follow_output_device();
         self.read_volume();
+        self.sync_shortcuts();
         self.read_meters(dt);
         self.read_spectrum(dt);
         self.follow_music(dt);
