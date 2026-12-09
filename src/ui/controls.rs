@@ -215,13 +215,16 @@ pub fn segmented(ui: &mut Ui, options: &[(&str, bool, &str)]) -> Option<usize> {
             ui.spacing_mut().button_padding = vec2(10.0, 2.0);
             ui.visuals_mut().widgets.inactive.weak_bg_fill = Color32::TRANSPARENT;
             ui.visuals_mut().widgets.inactive.bg_fill = Color32::TRANSPARENT;
-            for (index, &(label, selected, hint)) in options.iter().enumerate() {
-                let response = ui.selectable_label(selected, label);
-                let response = if hint.is_empty() { response } else { response.on_hover_text(hint) };
-                if response.clicked() {
-                    clicked = Some(index);
+            // In a row even where the caller lays out top to bottom, as on a card.
+            ui.horizontal(|ui| {
+                for (index, &(label, selected, hint)) in options.iter().enumerate() {
+                    let response = ui.selectable_label(selected, label);
+                    let response = if hint.is_empty() { response } else { response.on_hover_text(hint) };
+                    if response.clicked() {
+                        clicked = Some(index);
+                    }
                 }
-            }
+            });
         });
     clicked
 }

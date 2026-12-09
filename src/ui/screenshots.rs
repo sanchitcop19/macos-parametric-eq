@@ -142,8 +142,10 @@ fn render_panel(look: Theme) -> RgbaImage {
     settings.eq.bass_db = 2.0;
     let size = vec2(panel::WIDTH, 470.0);
     let mut installed = false;
+    // As in render: the harness's margin around the ui is cropped off after.
+    const MARGIN: f32 = 8.0;
     let mut harness = Harness::builder()
-        .with_size(size)
+        .with_size(size + vec2(2.0 * MARGIN, 2.0 * MARGIN))
         .with_pixels_per_point(SCALE)
         .with_theme(look)
         .with_os(egui::os::OperatingSystem::Mac)
@@ -164,7 +166,10 @@ fn render_panel(look: Theme) -> RgbaImage {
             });
         });
     harness.run_steps(8);
-    let mut image = harness.render().expect("wgpu could render the panel");
+    let rendered = harness.render().expect("wgpu could render the panel");
+    let edge = (MARGIN * SCALE) as u32;
+    let (w, h) = ((size.x * SCALE) as u32, (size.y * SCALE) as u32);
+    let mut image = image::imageops::crop_imm(&rendered, edge, edge, w, h).to_image();
     round_corners(&mut image, 12.0 * SCALE);
     image
 }

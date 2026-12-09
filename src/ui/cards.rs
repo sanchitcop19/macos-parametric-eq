@@ -10,7 +10,7 @@ use crate::state::{BASS_HZ_RANGE, EqState, SLIDER_MAX_DB, Settings, TREBLE_HZ_RA
 use eframe::egui::{Align, Frame, Layout, Margin, RichText, ScrollArea, Slider, Stroke, Ui};
 
 /// Room left beside a slider for its value.
-const VALUE_WIDTH: f32 = 64.0;
+const VALUE_WIDTH: f32 = 76.0;
 
 /// What the cards show besides the settings they edit.
 pub struct CardsView<'a> {
@@ -221,5 +221,15 @@ mod tests {
         harness.get_by_label("Edit bands…").click();
         harness.run();
         assert!(harness.state().0.show_bands);
+    }
+
+    /// The crossfeed choices once stood one under the other on their card, like an open list.
+    #[test]
+    fn the_crossfeed_choices_sit_in_a_row() {
+        let harness = harness();
+        let off = harness.get_by_label("Off").rect();
+        let strong = harness.get_by_label("Strong").rect();
+        assert!((off.center().y - strong.center().y).abs() < 1.0, "{off:?} {strong:?}");
+        assert!(strong.left() > off.right());
     }
 }

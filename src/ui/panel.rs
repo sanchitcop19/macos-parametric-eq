@@ -6,7 +6,7 @@ use super::controls::switch;
 use super::{format_gain, theme};
 use crate::smart::{FILTERS, STRENGTH_RANGE, SmartSettings};
 use crate::state::{SLIDER_MAX_DB, Settings};
-use eframe::egui::{Align, Button, Frame, Key, Layout, Margin, RichText, Slider, Ui, vec2};
+use eframe::egui::{Align, Button, Frame, Key, Layout, Margin, RichText, Slider, TextStyle, Ui, vec2};
 
 /// The panel's width in points.
 pub const WIDTH: f32 = 320.0;
@@ -77,7 +77,7 @@ pub fn show(ui: &mut Ui, settings: &mut Settings, view: &PanelView) -> Vec<Actio
 
     section(ui);
     heading(ui, "Bass", None);
-    ui.spacing_mut().slider_width = ui.available_width() - 64.0;
+    ui.spacing_mut().slider_width = ui.available_width() - 76.0;
     let bass = ui.add(
         Slider::new(&mut settings.eq.bass_db, -SLIDER_MAX_DB..=SLIDER_MAX_DB)
             .step_by(0.5)
@@ -155,14 +155,24 @@ pub(super) fn heading(ui: &mut Ui, text: &str, switched: Option<(&'static str, &
 }
 
 /// What turning a setting down and up does, at either end of its slider.
+/// Both ends share a line when they fit on it, and otherwise go one under the other.
 pub(super) fn hint(ui: &mut Ui, down: &str, up: &str) {
     let p = &theme::palette(ui);
-    ui.horizontal(|ui| {
-        ui.label(RichText::new(format!("\u{2190} {down}")).small().color(p.secondary));
-        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            ui.label(RichText::new(format!("{up} \u{2192}")).small().color(p.secondary));
+    let (down, up) = (format!("\u{2190} {down}"), format!("{up} \u{2192}"));
+    let font = TextStyle::Small.resolve(ui.style());
+    let width = |text: &str| ui.painter().layout_no_wrap(text.to_owned(), font.clone(), p.secondary).size().x;
+    let fits = width(&down) + width(&up) + 16.0 <= ui.available_width();
+    let down = RichText::new(down).small().color(p.secondary);
+    let up = RichText::new(up).small().color(p.secondary);
+    if fits {
+        ui.horizontal(|ui| {
+            ui.label(down);
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| ui.label(up));
         });
-    });
+    } else {
+        ui.label(down);
+        ui.with_layout(Layout::top_down(Align::Max), |ui| ui.label(up));
+    }
 }
 
 fn section(ui: &mut Ui) {
