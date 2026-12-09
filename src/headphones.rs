@@ -7,7 +7,7 @@
 //! balance most listeners prefer in Harman's blind tests. Your own pair, fit and ears differ
 //! from the one measured, so treat it as a strong starting point rather than an exact fix.
 
-use crate::state::{Band, Curve, FilterKind, MAX_BANDS, MAX_GAIN_DB, Mode};
+use crate::state::{Band, Curve, FilterKind, MAX_BANDS, MAX_GAIN_DB, MAX_PRESET_NAME, Mode};
 use std::sync::OnceLock;
 
 const DATA: &str = include_str!("../data/headphones.tsv");
@@ -89,6 +89,31 @@ impl Headphone {
             ..Curve::default()
         }
     }
+}
+
+impl Headphone {
+    /// The correction at a share of its full strength, from 0 (none) to 1 (AutoEq's
+    /// correction as measured): each band's gain and the preamp scale together.
+    pub fn curve_at(&self, strength: f32) -> Curve {
+        let strength = strength.clamp(0.0, 1.0);
+        let mut curve = self.curve();
+        for band in &mut curve.bands {
+            band.gain_db *= strength;
+        }
+        curve.preamp_db *= strength;
+        curve
+    }
+}
+
+/// The headphone a preset was made from, by the preset's name: the model's name, cut to
+/// the longest preset name, and maybe with a number added when that name was taken.
+pub fn named(preset: &str) -> Option<&'static Headphone> {
+    let base = match preset.rsplit_once(' ') {
+        Some((base, number)) if !number.is_empty() && number.chars().all(|c| c.is_ascii_digit()) => base,
+        _ => preset,
+    };
+    let cut = |name: &str| name.chars().take(MAX_PRESET_NAME).collect::<String>().trim().to_owned();
+    [preset, base].into_iter().find_map(|name| all().iter().find(|h| h.name.starts_with(name) && cut(h.name) == name))
 }
 
 /// Headphones whose name holds every word of `query`, best match first: names that start
@@ -220,5 +245,25 @@ mod tests {
         assert!(names("").is_empty());
         assert!(names("no such headphone zzz").is_empty());
         assert_eq!(search("sennheiser", 3).len(), 3);
+    }
+
+    #[test]
+    fn a_weaker_correction_scales_every_band_and_the_preamp() {
+        let headphone = find("Sennheiser HD 600").unwrap();
+        let (full, half) = (headphone.curve(), headphone.curve_at(0.5));
+        assert_eq!(full.bands.len(), half.bands.len());
+        for (a, b) in full.bands.iter().zip(&half.bands) {
+            assert_eq!((a.freq, a.q), (b.freq, b.q));
+            assert!((a.gain_db * 0.5 - b.gain_db).abs() < 1e-6);
+        }
+        assert!((full.preamp_db * 0.5 - half.preamp_db).abs() < 1e-6);
+        assert!(headphone.curve_at(0.0).bands.iter().all(|b| b.gain_db == 0.0));
+    }
+
+    #[test]
+    fn a_preset_finds_the_headphone_it_was_made_from() {
+        assert_eq!(named("Sennheiser HD 600").unwrap().name, "Sennheiser HD 600");
+        assert_eq!(named("Sennheiser HD 600 2").unwrap().name, "Sennheiser HD 600");
+        assert!(named("Bass boost").is_none());
     }
 }

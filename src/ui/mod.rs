@@ -157,15 +157,24 @@ pub fn window(ui: &mut Ui, settings: &mut Settings, selected: &mut Option<usize>
         });
     // The cards keep their own height, and either keeps the curve at least a third.
     let room = ui.available_height();
-    let (id, height) = if settings.show_bands { ("bands", EDITOR_HEIGHT) } else { ("cards", CARDS_HEIGHT) };
-    Panel::bottom(id)
+    // Room kept for the curve: a third, and never under 180 points unless the window is tiny.
+    let keep = (room * 0.34).max(180.0).min(room * 0.6);
+    let lower = Panel::bottom(if settings.show_bands { "bands" } else { "cards" })
         .frame(panel(Margin { left: 8, right: 16, top: 8, bottom: 12 }))
-        .show_separator_line(false)
-        .resizable(true)
-        .default_size(height.min(room * 0.58))
-        .min_size(200.0_f32.min(room * 0.5))
-        .max_size((room * 0.66).max(200.0_f32.min(room * 0.5)))
-        .show(ui, |ui| {
+        .show_separator_line(false);
+    // The bands can be given more or less room by dragging. The cards take what they need,
+    // worked out afresh each frame, so a banner shown for a moment does not shrink them
+    // for good.
+    let lower = if settings.show_bands {
+        lower
+            .resizable(true)
+            .default_size(EDITOR_HEIGHT.min(room - keep))
+            .min_size(200.0_f32.min(room - keep))
+            .max_size(room - keep)
+    } else {
+        lower.resizable(false).exact_size(CARDS_HEIGHT.min(room - keep))
+    };
+    lower.show(ui, |ui| {
             if settings.show_bands {
                 controls::editor(ui, settings, selected, view, &mut requests);
             } else {
@@ -607,7 +616,21 @@ mod frame_tests {
             // Nothing draws here, so the font atlas updates are dropped on purpose.
             output.textures_delta.clear();
         }
+        CARDS_OVERFLOW.set(ctx.data(|d| d.get_temp::<bool>(egui::Id::new(super::cards::OVERFLOW))).unwrap_or(false));
         curve_height
+    }
+
+    thread_local! {
+        /// Whether the cards needed scrolling in the last frame `frames` laid out.
+        static CARDS_OVERFLOW: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    }
+
+    /// The cards once ran past the bottom of the usual window, cut off under the footer.
+    #[test]
+    fn every_card_fits_the_usual_window() {
+        let mut settings = Settings::default();
+        frames(&mut settings, &mut None, vec2(1120.0, 640.0));
+        assert!(!CARDS_OVERFLOW.get(), "the cards need scrolling at 1120×640");
     }
 
     #[test]

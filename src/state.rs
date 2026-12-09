@@ -578,6 +578,13 @@ pub struct Settings {
     /// The window shows every band instead of the simple settings.
     #[serde(default)]
     pub show_bands: bool,
+    /// How much of a headphone correction is used, from 0 to 1 (all of it).
+    #[serde(default = "full_strength")]
+    pub headphone_strength: f32,
+}
+
+fn full_strength() -> f32 {
+    1.0
 }
 
 /// Most marks kept for one output.
@@ -625,6 +632,7 @@ impl Default for Settings {
             headphones_checked: BTreeSet::new(),
             smart: Default::default(),
             show_bands: false,
+            headphone_strength: 1.0,
         }
     }
 }
@@ -720,6 +728,30 @@ impl Settings {
             return Err(error);
         }
         Ok(self.active_preset.clone().unwrap_or(name))
+    }
+
+    /// The headphone whose correction is in use: the active preset is one of the user's,
+    /// named after a headphone in the list.
+    pub fn headphone_fix(&self) -> Option<&'static crate::headphones::Headphone> {
+        let name = self.active_preset.as_deref()?;
+        self.presets.iter().any(|p| p.name == name).then(|| crate::headphones::named(name)).flatten()
+    }
+
+    /// Sets how much of a headphone correction is used, and redoes the one in use, and
+    /// its preset, at that strength. The rest of the sound, like bass and balance, stays.
+    pub fn set_headphone_strength(&mut self, strength: f32) {
+        self.headphone_strength = strength.clamp(0.0, 1.0);
+        let Some(headphone) = self.headphone_fix() else { return };
+        let curve = headphone.curve_at(self.headphone_strength);
+        self.eq.mode = Mode::Parametric;
+        self.eq.bands = curve.bands.clone();
+        self.eq.preamp_db = curve.preamp_db;
+        let name = self.active_preset.clone();
+        if let Some(preset) = self.presets.iter_mut().find(|p| Some(&p.name) == name.as_ref()) {
+            preset.curve.mode = Mode::Parametric;
+            preset.curve.bands = curve.bands;
+            preset.curve.preamp_db = curve.preamp_db;
+        }
     }
 
     /// Returns the new name, trimmed.
@@ -1477,6 +1509,35 @@ mod tests {
         settings.eq.preamp_db = -6.0;
         assert!(!settings.switch_device("speakers"));
         assert_eq!(settings.eq.preamp_db, -6.0);
+    }
+
+    #[test]
+    fn the_headphone_fix_strength_redoes_the_correction_and_its_preset() {
+        let headphone = crate::headphones::find("Sennheiser HD 600").unwrap();
+        let mut settings = Settings::default();
+        settings.import_preset(headphone.name, &headphone.curve()).unwrap();
+        settings.eq.bass_db = 3.0;
+        assert_eq!(settings.headphone_fix().unwrap().name, headphone.name);
+        settings.set_headphone_strength(0.5);
+        let half = headphone.curve_at(0.5);
+        assert_eq!(settings.eq.bands, half.bands);
+        assert_eq!(settings.eq.preamp_db, half.preamp_db);
+        assert_eq!(settings.eq.bass_db, 3.0);
+        let preset = settings.presets.iter().find(|p| p.name == headphone.name).unwrap();
+        assert_eq!(preset.curve.bands, half.bands);
+        // Another preset is left alone.
+        settings.active_preset = None;
+        settings.set_headphone_strength(0.2);
+        assert_eq!(settings.eq.bands, half.bands);
+        assert_eq!(settings.headphone_strength, 0.2);
+    }
+
+    #[test]
+    fn older_settings_use_all_of_a_headphone_correction() {
+        let mut old = serde_json::to_value(Settings::default()).unwrap();
+        old.as_object_mut().unwrap().remove("headphone_strength");
+        let settings: Settings = serde_json::from_value(old).unwrap();
+        assert_eq!(settings.headphone_strength, 1.0);
     }
 
     #[test]

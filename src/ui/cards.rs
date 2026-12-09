@@ -1,17 +1,19 @@
 //! The full window's simple settings: cards grouped as tone, fixes, and space and safety,
 //! each saying what turning it down or up does. The bands are one click away, for experts.
 
-use super::controls::{ab_controls, segmented, switch};
+use super::controls::{ab_controls, segmented};
 use super::panel::{heading, hint, song_fix};
+use super::presets::PresetAction;
 use super::{AbView, Requests, format_balance, format_freq, format_gain, theme};
 use crate::dsp::effects::{Crossfeed, Effects, loudness_db};
 use crate::smart::FILTERS;
 use crate::state::{BASS_HZ_RANGE, EqState, SLIDER_MAX_DB, Settings, TREBLE_HZ_RANGE, snap_balance};
-use eframe::egui::scroll_area::ScrollBarVisibility;
-use eframe::egui::{Align, Frame, Layout, Margin, RichText, ScrollArea, Slider, Stroke, Ui};
+use eframe::egui::{Align, Frame, Id, Layout, Margin, Response, RichText, ScrollArea, Slider, Stroke, Ui, vec2};
 
 /// Room left beside a slider for its value.
 const VALUE_WIDTH: f32 = 76.0;
+/// Room for the short name in front of a slider on its row.
+const LABEL_WIDTH: f32 = 76.0;
 
 /// What the cards show besides the settings they edit.
 pub struct CardsView<'a> {
@@ -21,6 +23,9 @@ pub struct CardsView<'a> {
     pub volume_db: Option<f32>,
     pub ab: Option<&'a AbView>,
 }
+
+/// Set when the cards were taller than their room this frame, for the tests.
+pub const OVERFLOW: &str = "cards-overflow";
 
 /// Lays out the cards, and under them the way to the bands and the A/B comparison.
 pub fn show(ui: &mut Ui, settings: &mut Settings, view: &CardsView, requests: &mut Requests) {
@@ -50,42 +55,49 @@ pub fn show(ui: &mut Ui, settings: &mut Settings, view: &CardsView, requests: &m
                     });
                 });
         });
-    // The bar stays in view, so cards below the fold read as more to scroll to.
-    ScrollArea::vertical().auto_shrink(false).scroll_bar_visibility(ScrollBarVisibility::AlwaysVisible).show(ui, |ui| {
+    // A short window scrolls the cards; at the usual size they all fit.
+    let scrolled = ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
         ui.columns(3, |columns| {
             group(&mut columns[0], "TONE", |ui| tone(ui, &mut settings.eq));
             group(&mut columns[1], "FIXES", |ui| {
                 card(ui, |ui| song_fix(ui, &mut settings.smart, view.gains));
-                card(ui, |ui| loudness(ui, &mut settings.effects, view.volume_db));
+                card(ui, |ui| headphone_fix(ui, settings, requests));
             });
-            group(&mut columns[2], "SPACE AND SAFETY", |ui| space(ui, &mut settings.eq, &mut settings.effects));
+            group(&mut columns[2], "COMFORT AND SAFETY", |ui| {
+                space(ui, &mut settings.eq, &mut settings.effects);
+                card(ui, |ui| loudness(ui, &mut settings.effects, view.volume_db));
+                card(ui, |ui| limiter(ui, &mut settings.eq));
+            });
         });
     });
+    let overflow = scrolled.content_size.y > scrolled.inner_rect.height() + 0.5;
+    ui.ctx().data_mut(|d| d.insert_temp(Id::new(OVERFLOW), overflow));
 }
 
 /// A column of cards under a small heading.
 fn group(ui: &mut Ui, title: &str, add: impl FnOnce(&mut Ui)) {
     let p = &theme::palette(ui);
-    ui.add_space(2.0);
     ui.label(RichText::new(title).small().strong().color(p.secondary));
     ui.add_space(2.0);
     add(ui);
 }
 
 /// One setting, on a card of its own.
-fn card(ui: &mut Ui, add: impl FnOnce(&mut Ui)) {
+fn card(ui: &mut Ui, add: impl FnOnce(&mut Ui)) -> Response {
     let p = &theme::palette(ui);
-    Frame::new()
+    let card = Frame::new()
         .fill(p.plot)
         .stroke(Stroke::new(1.0, p.hairline))
         .corner_radius(10)
-        .inner_margin(Margin::symmetric(12, 10))
+        .inner_margin(Margin::symmetric(12, 6))
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
-            ui.spacing_mut().item_spacing.y = 4.0;
+            ui.spacing_mut().item_spacing.y = 3.0;
             add(ui);
-        });
-    ui.add_space(6.0);
+        })
+        .response;
+    ui.add_space(3.0);
+    card
 }
 
 fn gain(value: &mut f32) -> Slider<'_> {
@@ -97,36 +109,81 @@ fn freq(value: &mut f32, range: std::ops::RangeInclusive<f32>) -> Slider<'_> {
 }
 
 /// A slider across the card.
-fn slider(ui: &mut Ui, slider: Slider) {
+fn slider(ui: &mut Ui, slider: Slider) -> Response {
     ui.spacing_mut().slider_width = (ui.available_width() - VALUE_WIDTH).max(40.0);
-    ui.add(slider);
+    ui.add(slider)
+}
+
+/// A slider with a short name in front of it, on one row.
+fn labeled(ui: &mut Ui, label: &str, add: Slider) -> Response {
+    let p = &theme::palette(ui);
+    ui.horizontal(|ui| {
+        name(ui, RichText::new(label).small().color(p.secondary));
+        slider(ui, add)
+    })
+    .inner
+}
+
+/// A row's name, in a fixed width so the sliders after it line up.
+fn name(ui: &mut Ui, text: RichText) {
+    ui.allocate_ui_with_layout(vec2(LABEL_WIDTH, 18.0), Layout::left_to_right(Align::Center), |ui| {
+        ui.set_min_width(LABEL_WIDTH);
+        ui.label(text);
+    });
 }
 
 fn tone(ui: &mut Ui, state: &mut EqState) {
     card(ui, |ui| {
-        heading(ui, "Bass", None);
-        let mut value = state.bass_db;
-        slider(ui, gain(&mut value));
-        state.bass_db = value;
+        ui.horizontal(|ui| {
+            name(ui, RichText::new("Bass").strong());
+            slider(ui, gain(&mut state.bass_db));
+        });
         hint(ui, "Thinner, cleaner", "Fuller, more thump");
-        heading(ui, "Bass starts below", None);
-        let mut value = state.bass_hz;
-        slider(ui, freq(&mut value, BASS_HZ_RANGE));
-        state.bass_hz = value;
-        hint(ui, "Only deep rumble", "Reaches into voices, warmer");
+        labeled(ui, "Starts below", freq(&mut state.bass_hz, BASS_HZ_RANGE))
+            .on_hover_text("Up to where the bass setting reaches");
+        hint(ui, "Only deep rumble", "Reaches into voices");
     });
     card(ui, |ui| {
-        heading(ui, "Treble", None);
-        let mut value = state.treble_db;
-        slider(ui, gain(&mut value));
-        state.treble_db = value;
+        ui.horizontal(|ui| {
+            name(ui, RichText::new("Treble").strong());
+            slider(ui, gain(&mut state.treble_db));
+        });
         hint(ui, "Smoother, darker", "More detail, can sting");
-        heading(ui, "Treble starts above", None);
-        let mut value = state.treble_hz;
-        slider(ui, freq(&mut value, TREBLE_HZ_RANGE));
-        state.treble_hz = value;
-        hint(ui, "Touches voices and guitars", "Only air and cymbals");
+        labeled(ui, "Starts above", freq(&mut state.treble_hz, TREBLE_HZ_RANGE))
+            .on_hover_text("Down to where the treble setting reaches");
+        hint(ui, "Touches voices", "Only air and cymbals");
     });
+}
+
+/// How much of the headphone correction is used, or a way to pick one.
+fn headphone_fix(ui: &mut Ui, settings: &mut Settings, requests: &mut Requests) {
+    let p = &theme::palette(ui);
+    heading(ui, "Headphone fix", None);
+    match settings.headphone_fix() {
+        Some(headphone) => {
+            ui.label(RichText::new(format!("For {}", headphone.name)).small().color(p.secondary));
+            let mut strength = settings.headphone_strength;
+            let slider = Slider::new(&mut strength, 0.0..=1.0)
+                .step_by(0.05)
+                .custom_formatter(|v, _| format!("{:.0}%", v * 100.0));
+            if labeled(ui, "Strength", slider).changed() {
+                settings.set_headphone_strength(strength);
+            }
+            hint(ui, "As they were made", "The sound most prefer");
+        }
+        None => {
+            ui.label(
+                RichText::new("Off. Tunes your model toward the sound most listeners prefer")
+                    .small()
+                    .color(p.secondary),
+            );
+            ui.horizontal(|ui| {
+                if ui.button("Choose headphones…").clicked() {
+                    requests.preset = Some(PresetAction::Headphones);
+                }
+            });
+        }
+    }
 }
 
 fn loudness(ui: &mut Ui, effects: &mut Effects, volume_db: Option<f32>) {
@@ -140,50 +197,47 @@ fn loudness(ui: &mut Ui, effects: &mut Effects, volume_db: Option<f32>) {
             _ => "Now: flat at this volume".to_owned(),
         },
     };
-    ui.label(RichText::new(text).small().color(p.secondary));
-    ui.label(
-        RichText::new("Lifts bass and a little treble as you turn the volume down, since ears hear both less when quiet")
-            .small()
-            .color(p.secondary),
+    ui.label(RichText::new(text).small().color(p.secondary)).on_hover_text(
+        "Lifts bass and a little treble as you turn the volume down, since ears hear both less when quiet",
     );
 }
 
 fn space(ui: &mut Ui, state: &mut EqState, effects: &mut Effects) {
-    let p = &theme::palette(ui);
     card(ui, |ui| {
-        heading(ui, "Crossfeed", None);
         let options: Vec<(&str, bool, &str)> =
             Crossfeed::ALL.iter().map(|&c| (c.label(), effects.crossfeed == c, "")).collect();
-        if let Some(index) = segmented(ui, &options) {
-            effects.crossfeed = Crossfeed::ALL[index];
-        }
+        ui.horizontal(|ui| {
+            name(ui, RichText::new("Crossfeed").strong());
+            if let Some(index) = segmented(ui, &options) {
+                effects.crossfeed = Crossfeed::ALL[index];
+            }
+        });
         hint(ui, "Wide, hard left and right", "Like speakers, less tiring");
-        ui.label(RichText::new("For headphones. Leave off for speakers.").small().color(p.secondary));
-    });
+    })
+    .on_hover_text("For headphones. Leave off for speakers.");
     card(ui, |ui| {
-        heading(ui, "Balance", None);
         let mut balance = state.balance;
-        slider(
-            ui,
-            Slider::new(&mut balance, -1.0..=1.0).step_by(0.01).custom_formatter(|v, _| format_balance(v as f32)),
-        );
+        ui.horizontal(|ui| {
+            name(ui, RichText::new("Balance").strong());
+            slider(
+                ui,
+                Slider::new(&mut balance, -1.0..=1.0).step_by(0.01).custom_formatter(|v, _| format_balance(v as f32)),
+            );
+        });
         state.balance = snap_balance(balance);
         hint(ui, "Moves sound left", "Moves sound right");
     });
-    card(ui, |ui| {
-        ui.horizontal(|ui| {
-            ui.label(RichText::new("Safety limiter").strong());
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                switch(ui, "Safety limiter on", &mut state.clip_protection, p);
-            });
-        });
-        let text = if state.clip_protection {
-            "On: loud peaks are held back instead of crackling"
-        } else {
-            "Off: boosts can clip and crackle on loud music"
-        };
-        ui.label(RichText::new(text).small().color(p.secondary));
-    });
+}
+
+fn limiter(ui: &mut Ui, state: &mut EqState) {
+    let p = &theme::palette(ui);
+    heading(ui, "Safety limiter", Some(("Safety limiter on", &mut state.clip_protection)));
+    let text = if state.clip_protection {
+        "On: loud peaks are held back instead of crackling"
+    } else {
+        "Off: boosts can clip and crackle on loud music"
+    };
+    ui.label(RichText::new(text).small().color(p.secondary));
 }
 
 #[cfg(test)]
@@ -220,6 +274,9 @@ mod tests {
         harness.get_by_label("Medium").click();
         harness.run();
         assert_eq!(harness.state().0.effects.crossfeed, Crossfeed::Medium);
+        harness.get_by_label("Choose headphones…").click();
+        harness.run();
+        assert_eq!(harness.state().1.preset, Some(PresetAction::Headphones));
         harness.get_by_label("Edit bands…").click();
         harness.run();
         assert!(harness.state().0.show_bands);
