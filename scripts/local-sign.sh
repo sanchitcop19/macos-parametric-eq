@@ -16,6 +16,13 @@ dir="$HOME/Library/Application Support/EQ/signing"
 keychain="$dir/eq-signing.keychain-db"
 passfile="$dir/password"
 
+# Runs a step, naming it if it fails.
+step() {
+    what=$1
+    shift
+    "$@" || { echo "error: could not $what" >&2; exit 1; }
+}
+
 mkdir -p "$dir"
 chmod 700 "$dir"
 if [ ! -f "$keychain" ] || [ ! -s "$passfile" ]; then
@@ -42,15 +49,15 @@ CNF
         -name "$name" -out "$work/signing.p12" -passout "pass:$password"
     # Creating a keychain can add it to the search list; put the list back as it was.
     searchlist=$(security list-keychains -d user)
-    security create-keychain -p "$password" "$keychain"
-    printf '%s\n' "$searchlist" | xargs security list-keychains -d user -s
-    security set-keychain-settings "$keychain"
-    security unlock-keychain -p "$password" "$keychain"
-    security import "$work/signing.p12" -k "$keychain" -P "$password" -T /usr/bin/codesign >/dev/null
-    security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$password" "$keychain" >/dev/null
+    step "create the keychain" security create-keychain -p "$password" "$keychain"
+    printf '%s\n' "$searchlist" | step "restore the keychain list" xargs security list-keychains -d user -s
+    step "set the keychain to stay unlocked" security set-keychain-settings "$keychain"
+    step "unlock the new keychain" security unlock-keychain -p "$password" "$keychain"
+    step "import the certificate" security import "$work/signing.p12" -k "$keychain" -P "$password" -T /usr/bin/codesign
+    step "let codesign use the key" security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$password" "$keychain" >/dev/null
 fi
 
-security unlock-keychain -p "$(cat "$passfile")" "$keychain"
+step "unlock the keychain" security unlock-keychain -p "$(cat "$passfile")" "$keychain"
 identity=$(security find-identity "$keychain" | awk -v name="\"$name\"" '$0 ~ name { print $2; exit }')
 [ -n "$identity" ] || { echo "error: no $name identity in $keychain" >&2; exit 1; }
 
@@ -58,6 +65,6 @@ entitlements=$(mktemp)
 codesign -d --entitlements - --xml "$app" > "$entitlements" 2>/dev/null || true
 set -- --force --sign "$identity" --keychain "$keychain" --options runtime
 [ -s "$entitlements" ] && set -- "$@" --entitlements "$entitlements"
-codesign "$@" "$app"
+step "sign $app" codesign "$@" "$app"
 rm -f "$entitlements"
 codesign --verify --strict "$app"
