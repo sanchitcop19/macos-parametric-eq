@@ -84,6 +84,10 @@ output device and volume keys keep working as usual.
 - **Export.** **Presets > Export…** writes the current sound as an Equalizer APO file
   (ParametricEQ, or GraphicEQ in graphic mode), which Peace, Wavelet, AutoEq and most other
   equalizers read, bass and treble included.
+- **Simple settings that say what they do.** Under the curve, cards for bass and treble
+  (and where each starts), the song fix and its strength, quiet listening boost,
+  crossfeed, balance and the safety limiter, each saying what turning it down or up does.
+  Edit bands… shows every band for fine work.
 - **Stays in the menu bar.** Close the window and the EQ keeps running. Click the menu bar
   item for a small panel: EQ on or off, the song fix with its strength, heavy & prog
   tuning, and bass, each saying what turning it up or down does. Right-click it for

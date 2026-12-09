@@ -1,7 +1,7 @@
 //! Writes the current sound as an Equalizer APO configuration, the format AutoEq, Peace,
 //! Wavelet and most other equalizers read, so a curve made here can be used elsewhere.
 
-use crate::dsp::stages::{BASS_HZ, Stages, TREBLE_HZ};
+use crate::dsp::stages::Stages;
 use crate::state::{EqState, FilterKind, Mode};
 use std::fmt::Write;
 
@@ -40,8 +40,8 @@ pub fn equalizer_apo(state: &EqState, name: &str) -> String {
     match state.mode {
         Mode::Parametric => {
             let tone = [
-                (FilterKind::LowShelf, BASS_HZ as f32, state.bass_db),
-                (FilterKind::HighShelf, TREBLE_HZ as f32, state.treble_db),
+                (FilterKind::LowShelf, state.bass_hz, state.bass_db),
+                (FilterKind::HighShelf, state.treble_hz, state.treble_db),
             ];
             let tone = tone.iter().filter(|(_, _, gain)| *gain != 0.0);
             let mut n = 0;

@@ -2,6 +2,7 @@ use super::biquad::Coeffs;
 use super::graphic;
 use crate::state::{EqState, FilterKind, MAX_BANDS, Mode};
 
+/// Where the bass and treble shelves start unless the user moves them.
 pub const BASS_HZ: f64 = 100.0;
 pub const TREBLE_HZ: f64 = 10_000.0;
 const TONE_Q: f64 = 0.707;
@@ -31,8 +32,8 @@ impl Stages {
                 Coeffs::design(kind, freq, gain_db as f64, TONE_Q, sample_rate)
             }
         };
-        coeffs[0] = shelf(FilterKind::LowShelf, BASS_HZ, state.bass_db);
-        coeffs[1] = shelf(FilterKind::HighShelf, TREBLE_HZ, state.treble_db);
+        coeffs[0] = shelf(FilterKind::LowShelf, state.bass_hz.into(), state.bass_db);
+        coeffs[1] = shelf(FilterKind::HighShelf, state.treble_hz.into(), state.treble_db);
         let editor: Vec<Coeffs> = match state.mode {
             Mode::Parametric => state
                 .bands
@@ -116,4 +117,20 @@ mod tests {
         assert_eq!(stages.len, 2 + 33);
         assert!(stages.coeffs.iter().all(|c| *c == Coeffs::IDENTITY));
     }
+
+    #[test]
+    fn moving_the_bass_corner_moves_the_shelf() {
+        let mut state = EqState { bass_db: 6.0, ..EqState::default() };
+        let at_200_hz = |state: &EqState| crate::dsp::response::total_db(state, &[200.0], 48_000.0)[0];
+        let before = at_200_hz(&state);
+        state.bass_hz = 250.0;
+        assert!(at_200_hz(&state) > before + 1.0, "{before} -> {}", at_200_hz(&state));
+    }
+
+    #[test]
+    fn old_curves_keep_their_bass_and_treble_corners() {
+        let curve: crate::state::Curve = serde_json::from_str(r#"{"bands":[],"preamp_db":0}"#).unwrap();
+        assert_eq!((curve.bass_hz, curve.treble_hz), (BASS_HZ as f32, TREBLE_HZ as f32));
+    }
+
 }

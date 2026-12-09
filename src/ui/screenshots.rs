@@ -55,6 +55,7 @@ fn sweep() -> Scene {
     settings.eq.bands[3] = Band { kind: FilterKind::Peak, freq: 2_800.0, gain_db: -3.0, q: 4.0, enabled: true };
     settings.save_preset("Studio Monitors").unwrap();
     settings.eq.sweep.enabled = true;
+    settings.show_bands = true;
     settings.eq.sweep.duration = 8.0;
     for freq in [180.0, 2_800.0, 7_400.0] {
         crate::state::add_mark(settings.eq_and_marks().1, freq);
@@ -68,6 +69,7 @@ fn graphic() -> Scene {
     let vocal = builtins().iter().position(|p| p.name == "Vocal").unwrap();
     settings.apply_preset(vocal);
     assert_eq!(settings.eq.mode, Mode::Graphic);
+    settings.show_bands = true;
     (settings, None, None, None)
 }
 
@@ -111,6 +113,7 @@ fn render(look: Theme, (mut settings, mut selected, sweep, reference): Scene) ->
                     reference: reference.clone(),
                 }),
                 spectrum: sweep.is_none().then_some(demo_spectrum.as_slice()),
+                smart_gains: [0.0; crate::smart::FILTERS],
             };
             super::window(ui, &mut settings, &mut selected, &view);
             // macOS draws these over the transparent title bar.
@@ -127,6 +130,47 @@ fn render(look: Theme, (mut settings, mut selected, sweep, reference): Scene) ->
     let (w, h) = ((SIZE.x * SCALE) as u32, (SIZE.y * SCALE) as u32);
     let mut image = image::imageops::crop_imm(&rendered, edge, edge, w, h).to_image();
     round_corners(&mut image, CORNER * SCALE);
+    image
+}
+
+/// Draws the menu bar panel, with the song fix on, and returns the picture.
+fn render_panel(look: Theme) -> RgbaImage {
+    use super::panel;
+    let mut settings = Settings::default();
+    settings.smart.enabled = true;
+    settings.smart.library.seconds = 3_600.0;
+    settings.eq.bass_db = 2.0;
+    let size = vec2(panel::WIDTH, 470.0);
+    let mut installed = false;
+    // As in render: the harness's margin around the ui is cropped off after.
+    const MARGIN: f32 = 8.0;
+    let mut harness = Harness::builder()
+        .with_size(size + vec2(2.0 * MARGIN, 2.0 * MARGIN))
+        .with_pixels_per_point(SCALE)
+        .with_theme(look)
+        .with_os(egui::os::OperatingSystem::Mac)
+        .wgpu()
+        .build_ui(move |ui| {
+            if !std::mem::replace(&mut installed, true) {
+                theme::install_default_accent(ui.ctx());
+            }
+            let p = theme::palette(ui);
+            let frame = egui::Frame::new().fill(p.window).inner_margin(egui::Margin::same(panel::MARGIN));
+            egui::CentralPanel::default().frame(frame).show(ui, |ui| {
+                let view = panel::PanelView {
+                    output: Some("Audeze LCD-2 Classic"),
+                    silent: false,
+                    gains: [0.4, 0.0, 0.0, -1.1, 0.2],
+                };
+                panel::show(ui, &mut settings, &view);
+            });
+        });
+    harness.run_steps(8);
+    let rendered = harness.render().expect("wgpu could render the panel");
+    let edge = (MARGIN * SCALE) as u32;
+    let (w, h) = ((size.x * SCALE) as u32, (size.y * SCALE) as u32);
+    let mut image = image::imageops::crop_imm(&rendered, edge, edge, w, h).to_image();
+    round_corners(&mut image, 12.0 * SCALE);
     image
 }
 
@@ -153,5 +197,8 @@ fn screenshots() {
             assert_eq!(image.dimensions(), ((SIZE.x * SCALE) as u32, (SIZE.y * SCALE) as u32));
             image.save(docs.join(format!("{name}-{suffix}.png"))).unwrap();
         }
+    }
+    for (look, suffix) in [(Theme::Light, "light"), (Theme::Dark, "dark")] {
+        render_panel(look).save(docs.join(format!("screenshot-panel-{suffix}.png"))).unwrap();
     }
 }

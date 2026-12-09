@@ -112,7 +112,7 @@ fn spectrum(plot: &Painter, axes: &Axes, levels: &[f32], p: &Palette) {
 
 /// A small switch in the plot's top right corner that shows or hides the spectrum.
 fn spectrum_switch(ui: &mut Ui, axes: &Axes, on: bool, requests: &mut Requests) {
-    let size = vec2(70.0, 20.0);
+    let size = vec2(84.0, 22.0);
     let rect = Rect::from_min_size(axes.rect.right_top() + vec2(-size.x - 8.0, 8.0), size);
     let hint = if on { "Hide the live spectrum of what is playing" } else { "Show a live spectrum of what is playing, after the EQ" };
     if ui

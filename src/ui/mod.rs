@@ -4,6 +4,7 @@ pub mod graphic;
 pub mod headphones;
 pub mod listen;
 pub mod panel;
+pub mod cards;
 pub mod presets;
 pub mod rules;
 #[cfg(test)]
@@ -17,6 +18,8 @@ use presets::PresetAction;
 
 /// Room the lower panel starts with: the mode, bands or sliders, buttons and tone controls.
 const EDITOR_HEIGHT: f32 = 300.0;
+/// Room the simple settings start with: enough for every card at the usual window size.
+const CARDS_HEIGHT: f32 = 360.0;
 /// Over full scale by less than this still counts as fitting.
 const OVER_THRESHOLD_DB: f32 = 0.05;
 const FULL_MESSAGE: &str = "All 32 bands are in use. Remove one to add another.";
@@ -125,6 +128,8 @@ pub struct View<'a> {
     pub spectrum: Option<&'a [f32]>,
     /// The output's volume in dB, read while loudness compensation is on.
     pub volume_db: Option<f32>,
+    /// What the song fix is playing now, in dB per region.
+    pub smart_gains: [f32; crate::smart::FILTERS],
 }
 
 /// Lays out the window: the top bar, the curve, and the bands or sliders under it. Returns
@@ -150,14 +155,23 @@ pub fn window(ui: &mut Ui, settings: &mut Settings, selected: &mut Option<usize>
                 );
             }
         });
-    Panel::bottom("bands")
+    // The cards keep their own height, and either keeps the curve at least a third.
+    let room = ui.available_height();
+    let (id, height) = if settings.show_bands { ("bands", EDITOR_HEIGHT) } else { ("cards", CARDS_HEIGHT) };
+    Panel::bottom(id)
         .frame(panel(Margin { left: 8, right: 16, top: 8, bottom: 12 }))
         .show_separator_line(false)
         .resizable(true)
-        .default_size(EDITOR_HEIGHT)
-        .min_size(200.0)
+        .default_size(height.min(room * 0.58))
+        .min_size(200.0_f32.min(room * 0.5))
+        .max_size((room * 0.66).max(200.0_f32.min(room * 0.5)))
         .show(ui, |ui| {
-            controls::editor(ui, &mut settings.eq, &mut settings.effects, selected, view, &mut requests);
+            if settings.show_bands {
+                controls::editor(ui, settings, selected, view, &mut requests);
+            } else {
+                let cards = cards::CardsView { gains: view.smart_gains, volume_db: view.volume_db, ab: view.ab.as_ref() };
+                cards::show(ui, settings, &cards, &mut requests);
+            }
         });
     let curve = CentralPanel::default()
         .frame(panel(Margin { left: 16, right: 16, top: 4, bottom: 4 }))
@@ -379,6 +393,7 @@ mod mark_tests {
                 volume_db: None,
                 ab: None,
                 spectrum: None,
+                smart_gains: [0.0; crate::smart::FILTERS],
             };
             curve = super::window(ui, settings, &mut selected, &view).1;
         });
@@ -447,6 +462,7 @@ mod ab_tests {
                         volume_db: None,
                         ab: ab.as_ref().map(|ab| AbView { reference: ab.reference.clone(), ..*ab }),
                         spectrum: None,
+                        smart_gains: [0.0; crate::smart::FILTERS],
                     };
                     let (requests, _) = super::window(ui, settings, &mut None, &view);
                     if requests.ab.is_some() {
@@ -499,10 +515,15 @@ mod mode_tests {
                         ab: None,
                         volume_db: None,
                         spectrum: None,
+                        smart_gains: [0.0; crate::smart::FILTERS],
                     };
                     super::window(ui, settings, &mut None, &view);
                 },
-                Settings::default(),
+                {
+                    let mut settings = Settings::default();
+                    settings.show_bands = true;
+                    settings
+                },
             );
         harness.run();
         assert_eq!(harness.state().eq.mode, Mode::Parametric);
@@ -579,6 +600,7 @@ mod frame_tests {
                     volume_db: None,
                     ab: None,
                     spectrum: None,
+                    smart_gains: [0.0; crate::smart::FILTERS],
                 };
                 curve_height = super::window(ui, settings, selected, &view).1.height();
             });
@@ -589,9 +611,19 @@ mod frame_tests {
     }
 
     #[test]
+    fn the_simple_settings_leave_the_curve_room() {
+        for size in [vec2(920.0, 640.0), vec2(640.0, 440.0), vec2(1800.0, 1100.0)] {
+            let mut settings = Settings::default();
+            let curve = frames(&mut settings, &mut None, size);
+            assert!(curve >= size.y * 0.3, "{size:?}: curve squeezed to {curve}");
+        }
+    }
+
+    #[test]
     fn every_view_lays_out_without_panicking() {
         for size in [vec2(920.0, 640.0), vec2(640.0, 440.0), vec2(1800.0, 1100.0)] {
             let mut settings = Settings::default();
+            settings.show_bands = true;
             settings.save_preset("Mine").unwrap();
             let mut selected = Some(2);
             settings.eq.bass_db = 6.0;

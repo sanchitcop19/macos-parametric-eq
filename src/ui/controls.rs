@@ -215,13 +215,16 @@ pub fn segmented(ui: &mut Ui, options: &[(&str, bool, &str)]) -> Option<usize> {
             ui.spacing_mut().button_padding = vec2(10.0, 2.0);
             ui.visuals_mut().widgets.inactive.weak_bg_fill = Color32::TRANSPARENT;
             ui.visuals_mut().widgets.inactive.bg_fill = Color32::TRANSPARENT;
-            for (index, &(label, selected, hint)) in options.iter().enumerate() {
-                let response = ui.selectable_label(selected, label);
-                let response = if hint.is_empty() { response } else { response.on_hover_text(hint) };
-                if response.clicked() {
-                    clicked = Some(index);
+            // In a row even where the caller lays out top to bottom, as on a card.
+            ui.horizontal(|ui| {
+                for (index, &(label, selected, hint)) in options.iter().enumerate() {
+                    let response = ui.selectable_label(selected, label);
+                    let response = if hint.is_empty() { response } else { response.on_hover_text(hint) };
+                    if response.clicked() {
+                        clicked = Some(index);
+                    }
                 }
-            }
+            });
         });
     clicked
 }
@@ -333,15 +336,9 @@ fn row_frame(fill: Color32) -> Frame {
 
 /// The lower half of the window: the mode, the bands or sliders, the buttons that act on
 /// them, and bass, treble and balance.
-pub fn editor(
-    ui: &mut Ui,
-    state: &mut EqState,
-    effects: &mut Effects,
-    selected: &mut Option<usize>,
-    view: &View,
-    requests: &mut Requests,
-) {
+pub fn editor(ui: &mut Ui, settings: &mut Settings, selected: &mut Option<usize>, view: &View, requests: &mut Requests) {
     let p = &theme::palette(ui);
+    let (state, effects) = (&mut settings.eq, &mut settings.effects);
     let ab = view.ab.as_ref();
     row_frame(Color32::TRANSPARENT).show(ui, |ui| {
         ui.horizontal(|ui| {
@@ -358,6 +355,10 @@ pub fn editor(
             if mode != state.mode {
                 state.mode = mode;
                 *selected = None;
+            }
+            ui.add_space(12.0);
+            if ui.button("\u{2039} Simple settings").on_hover_text("Back to bass, treble, fixes and the rest, each with what up and down do").clicked() {
+                settings.show_bands = false;
             }
             ui.add_space(12.0);
             match state.mode {
@@ -457,7 +458,7 @@ fn buttons(ui: &mut Ui, state: &mut EqState, selected: &mut Option<usize>, reque
 }
 
 /// Set A, then switch between it and the current settings at matched loudness.
-fn ab_controls(ui: &mut Ui, ab: Option<&AbView>, requests: &mut Requests) {
+pub(crate) fn ab_controls(ui: &mut Ui, ab: Option<&AbView>, requests: &mut Requests) {
     let p = &theme::palette(ui);
     if ui
         .button("Smart & Compare")
@@ -507,8 +508,8 @@ fn tone(ui: &mut Ui, state: &mut EqState) {
         ui.label(RichText::new(text).color(p.secondary));
     };
     for (name, value, hint) in [
-        ("Bass", &mut state.bass_db, "Low shelf at 100 Hz. Double-click for 0 dB."),
-        ("Treble", &mut state.treble_db, "High shelf at 10 kHz. Double-click for 0 dB."),
+        ("Bass", &mut state.bass_db, "Low shelf. Double-click for 0 dB."),
+        ("Treble", &mut state.treble_db, "High shelf. Double-click for 0 dB."),
     ] {
         caption(ui, name);
         let slider = ui
