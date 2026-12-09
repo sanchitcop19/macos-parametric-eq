@@ -1,0 +1,38 @@
+# Renders the window offscreen (src/ui/screenshots.rs) and uploads the pictures, so a pull
+# request that changes the look can be reviewed without building it on a Mac.
+name: Screenshots
+
+on:
+  pull_request:
+    paths: ["src/ui/**", ".github/workflows/screenshots.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: screenshots-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  render:
+    # Intel: GitHub has had too few arm64 Macs to pick up jobs (they were cancelled
+    # after waiting). The build is universal, so either architecture checks it.
+    runs-on: macos-15-intel
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install Rust
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Render
+        run: cargo test --release screenshots -- --ignored
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: screenshots
+          path: docs/screenshot-*.png

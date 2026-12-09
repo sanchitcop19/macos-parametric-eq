@@ -24,7 +24,7 @@ One EQ for everything the Mac plays, with no per-app setup.
 
 ### Fully parametric
 
-Up to 16 bands, each with its own frequency (20 Hz to 20 kHz), gain (±24 dB) and Q.
+Up to 32 bands, each with its own frequency (20 Hz to 20 kHz), gain (±24 dB) and Q.
 
 ### Five filter types
 

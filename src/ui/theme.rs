@@ -29,7 +29,6 @@ pub struct Palette {
     pub hairline: Color32,
     /// The 0 dB reference line.
     pub zero_line: Color32,
-    pub row_selected: Color32,
     /// The response curve, band nodes and "on" states. Follows the system accent color.
     pub accent: Color32,
     /// Fill behind white text, darker than `accent` to keep it readable.
@@ -51,7 +50,6 @@ const DARK: Palette = Palette {
     secondary: Color32::from_rgb(0x9c, 0x9c, 0x9c),
     hairline: Color32::from_rgba_premultiplied(18, 18, 18, 18),
     zero_line: Color32::from_rgba_premultiplied(56, 56, 56, 56),
-    row_selected: Color32::from_rgba_premultiplied(16, 16, 16, 16),
     accent: Color32::from_rgb(0x0a, 0x84, 0xff),
     selection: Color32::from_rgb(0x0b, 0x63, 0xd6),
     danger: Color32::from_rgb(0xff, 0x45, 0x3a),
@@ -69,7 +67,6 @@ const LIGHT: Palette = Palette {
     secondary: Color32::from_rgb(0x5f, 0x5f, 0x63),
     hairline: Color32::from_rgba_premultiplied(0, 0, 0, 24),
     zero_line: Color32::from_rgba_premultiplied(0, 0, 0, 72),
-    row_selected: Color32::from_rgba_premultiplied(0, 0, 0, 18),
     accent: Color32::from_rgb(0x00, 0x7a, 0xff),
     selection: Color32::from_rgb(0x0b, 0x63, 0xd6),
     danger: Color32::from_rgb(0xd7, 0x00, 0x15),
@@ -115,6 +112,45 @@ fn resolve(base: &Palette) -> Palette {
         palette.selection = readable_fill(palette.accent);
     }
     palette
+}
+
+/// One color per band, in the order bands are numbered (by frequency), repeating after
+/// eight. The system colors, picked so neighbours differ and none reads as the red of
+/// clipping or the amber of sweep marks.
+const BAND_DARK: [Color32; 8] = [
+    Color32::from_rgb(0x0a, 0x84, 0xff), // blue
+    Color32::from_rgb(0x30, 0xd1, 0x58), // green
+    Color32::from_rgb(0xbf, 0x5a, 0xf2), // purple
+    Color32::from_rgb(0x40, 0xc8, 0xe0), // teal
+    Color32::from_rgb(0xff, 0x37, 0x8f), // pink
+    Color32::from_rgb(0x7d, 0x7a, 0xff), // indigo
+    Color32::from_rgb(0x63, 0xe6, 0xbe), // mint
+    Color32::from_rgb(0xc9, 0xa8, 0x7c), // tan
+];
+const BAND_LIGHT: [Color32; 8] = [
+    Color32::from_rgb(0x00, 0x7a, 0xff),
+    Color32::from_rgb(0x24, 0x9f, 0x43),
+    Color32::from_rgb(0xa2, 0x45, 0xd0),
+    Color32::from_rgb(0x1e, 0x9a, 0xb3),
+    Color32::from_rgb(0xe0, 0x1e, 0x74),
+    Color32::from_rgb(0x58, 0x56, 0xd6),
+    Color32::from_rgb(0x00, 0xa0, 0x8a),
+    Color32::from_rgb(0x9a, 0x74, 0x47),
+];
+
+/// The color of the band numbered `position + 1`.
+pub fn band_color(ui: &Ui, position: usize) -> Color32 {
+    band_color_for(ui.visuals().dark_mode, position)
+}
+
+/// Text color for a label on a `fill`: white where it reads at 3:1, else near-black.
+pub fn text_on(fill: Color32) -> Color32 {
+    if 1.05 / (luminance(fill) + 0.05) >= 3.0 { Color32::WHITE } else { Color32::from_gray(0x1d) }
+}
+
+fn band_color_for(dark: bool, position: usize) -> Color32 {
+    let colors = if dark { &BAND_DARK } else { &BAND_LIGHT };
+    colors[position % colors.len()]
 }
 
 pub fn palette(ui: &Ui) -> Palette {
@@ -222,5 +258,24 @@ fn apply(style: &mut Style, p: &Palette) {
         state.fg_stroke = Stroke::new(1.0, p.label);
         state.corner_radius = radius;
         state.expansion = 0.0;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn band_colors_differ_from_neighbours_and_repeat() {
+        for dark in [false, true] {
+            for position in 0..40 {
+                assert_ne!(band_color_for(dark, position), band_color_for(dark, position + 1));
+                assert_eq!(band_color_for(dark, position), band_color_for(dark, position + 8));
+            }
+            // White numbers stay legible on every color in the light appearance.
+            for color in BAND_LIGHT {
+                assert!(1.05 / (luminance(color) + 0.05) >= 3.0, "{color:?}");
+            }
+        }
     }
 }

@@ -22,7 +22,7 @@ On a Mac that usually raises a second problem: macOS does not include a general-
 4. **Check the headroom.** Look at the headroom in the top bar. If the boosts reach past full scale, accept the suggested preamp. With clip protection on (the default), the limiter also turns the output down for a moment instead of distorting.
 5. **Compare with bypass.** Press ⌘B to switch the EQ off and on, or use Set A and ⌥⌘B for a volume-matched comparison, and listen for what changed.
 
-EQ reads up to 16 filters from the file. Peak, low shelf, high shelf, low pass and high pass filters are supported, with either Q or a bandwidth in octaves, and a `Preamp` line is applied as the preamp. Filters of any other type, or beyond the sixteenth, are skipped.
+EQ reads up to 32 filters from the file. Peak, low shelf, high shelf, low pass and high pass filters are supported, with either Q or a bandwidth in octaves, and a `Preamp` line is applied as the preamp. Filters of any other type, or beyond the thirty-second, are skipped.
 
 Importing never replaces a preset you already have. If a preset with the same name exists, the new one gets a number.
 

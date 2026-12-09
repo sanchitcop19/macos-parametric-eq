@@ -1,6 +1,6 @@
 use super::theme::{self, CAPTION, Palette};
 use super::{
-    FULL_MESSAGE, OVER_THRESHOLD_DB, Requests, display_order, format_freq, format_gain, short_freq,
+    FULL_MESSAGE, GRAPH_HOVER, LIST_HOVER, OVER_THRESHOLD_DB, Requests, display_order, format_freq, format_gain, short_freq,
     snap_freq, snap_gain,
 };
 use crate::dsp::sweep::mark_frequency;
@@ -77,12 +77,14 @@ impl Axes {
     }
 }
 
-/// A translucent fill between the curve and the 0 dB line.
+/// A translucent fill between the curve and the 0 dB line, strongest at the curve and
+/// fading toward the line, so boosts and cuts read as shapes without hiding the grid.
 fn fill(points: &[Pos2], zero_y: f32, color: Color32) -> Shape {
     let mut mesh = Mesh::default();
+    let faint = color.gamma_multiply(0.2);
     for point in points {
         mesh.colored_vertex(*point, color);
-        mesh.colored_vertex(pos2(point.x, zero_y), color);
+        mesh.colored_vertex(pos2(point.x, zero_y), faint);
     }
     for i in 0..points.len().saturating_sub(1) as u32 {
         let v = i * 2;
@@ -289,12 +291,28 @@ pub fn show(
         xs.iter().zip(dbs).map(|(&x, &db)| pos2(x, axes.y(db))).collect()
     };
     let total = points(&total_db);
-    plot.add(fill(&total, axes.y(0.0), accent.gamma_multiply(0.14)));
-    if state.mode == Mode::Parametric
-        && let Some(band) = selected.and_then(|i| state.bands.get(i)).filter(|b| b.enabled)
-    {
-        let dbs: Vec<f32> = freqs.iter().map(|&f| response::band_db(band, f, sample_rate)).collect();
-        plot.add(Shape::line(points(&dbs), Stroke::new(1.0, accent.gamma_multiply(0.55))));
+    plot.add(fill(&total, axes.y(0.0), accent.gamma_multiply(0.22)));
+    // The selected band's own shape, and the one under the pointer in the list, in the
+    // band's color, so it is clear which part of the curve each band makes.
+    if state.mode == Mode::Parametric {
+        let order = display_order(ui, &state.bands);
+        let hovered = ui.data(|d| d.get_temp::<usize>(Id::new(LIST_HOVER)));
+        let mut shown: Vec<usize> = Vec::new();
+        for index in [*selected, hovered].into_iter().flatten() {
+            if shown.contains(&index) {
+                continue;
+            }
+            shown.push(index);
+            let Some(band) = state.bands.get(index).filter(|b| b.enabled) else {
+                continue;
+            };
+            let position = order.iter().position(|&i| i == index).unwrap_or(index);
+            let color = if state.bypass { p.secondary } else { theme::band_color(ui, position) };
+            let dbs: Vec<f32> = freqs.iter().map(|&f| response::band_db(band, f, sample_rate)).collect();
+            let line = points(&dbs);
+            plot.add(fill(&line, axes.y(0.0), color.gamma_multiply(0.25)));
+            plot.add(Shape::line(line, Stroke::new(1.25, color.gamma_multiply(0.8))));
+        }
     }
     let width = if state.bypass { 1.5 } else { 2.0 };
     // A's curve, dashed, under the current one, so the difference being heard is seen.
@@ -350,6 +368,24 @@ pub fn show(
             "Bypassed",
             FontId::proportional(theme::SMALL),
             p.secondary,
+        );
+    }
+    // With nothing to edit yet, the graph says how to start.
+    if state.mode == Mode::Parametric && state.bands.is_empty() && overlays.sweep.is_none() {
+        let center = pos2(axes.rect.center().x, axes.y(0.0) - 28.0);
+        plot.text(
+            center,
+            Align2::CENTER_BOTTOM,
+            "Double-click anywhere on the graph to add a band",
+            FontId::proportional(theme::BODY),
+            p.secondary,
+        );
+        plot.text(
+            center + vec2(0.0, 4.0),
+            Align2::CENTER_TOP,
+            "Drag a band to move it, scroll over it to change its width, right-click for its type",
+            FontId::proportional(theme::SMALL),
+            p.secondary.gamma_multiply(0.8),
         );
     }
 
@@ -492,7 +528,6 @@ fn bands(
     requests: &mut Requests,
     p: &Palette,
 ) {
-    let accent = if state.bypass { p.secondary } else { p.accent };
     let font = FontId::proportional(CAPTION);
 
     if background.double_clicked()
@@ -522,6 +557,7 @@ fn bands(
 
     let mut delete = None;
     let mut dragging = None;
+    let mut hovered = None;
     for &index in &sorted {
         let band = &mut state.bands[index];
         let hit = Rect::from_center_size(axes.node(band), vec2(NODE_HIT, NODE_HIT));
@@ -540,6 +576,7 @@ fn bands(
             dragging = Some(index);
         }
         if node.hovered() {
+            hovered = Some(index);
             let (scroll, zoom) = ui.input(|i| (i.smooth_scroll_delta.y, i.zoom_delta()));
             if scroll != 0.0 || zoom != 1.0 {
                 band.q = (band.q * (scroll * 0.01).exp() * zoom).clamp(MIN_Q, MAX_Q);
@@ -571,29 +608,45 @@ fn bands(
         }
     }
 
+    ui.data_mut(|d| match hovered.or(dragging) {
+        Some(index) => {
+            d.insert_temp(Id::new(GRAPH_HOVER), index);
+        }
+        None => {
+            d.remove_temp::<usize>(Id::new(GRAPH_HOVER));
+        }
+    });
+
     // Guides from the dragged node to the axes it is being read against.
     if let Some(band) = dragging.and_then(|i| state.bands.get(i)) {
         let center = axes.node(band);
-        let guide = Stroke::new(1.0, accent.gamma_multiply(0.4));
+        let guide = Stroke::new(1.0, p.secondary.gamma_multiply(0.6));
         painter.vline(center.x, center.y..=axes.rect.bottom(), guide);
         if band.kind.has_gain() {
             painter.hline(axes.rect.left()..=center.x, center.y, guide);
         }
     }
 
+    // Each band in its own color, the one used for its number in the list too.
+    let color = |ui: &Ui, index: usize| {
+        if state.bypass { p.secondary } else { theme::band_color(ui, position[index]) }
+    };
+    let list_hover = ui.data(|d| d.get_temp::<usize>(Id::new(LIST_HOVER)));
     // Nodes, with the selected one drawn last so it sits on top.
     let mut order: Vec<usize> = sorted.iter().copied().filter(|&i| Some(i) != *selected).collect();
     order.extend(selected.filter(|&i| i < state.bands.len()));
     for &index in &order {
         let band = &state.bands[index];
         let center = axes.node(band);
+        let band_color = color(ui, index);
         let active = *selected == Some(index) || dragging == Some(index);
-        if active {
-            painter.circle_filled(center, NODE_RADIUS + 6.0, accent.gamma_multiply(0.25));
+        if active || list_hover == Some(index) || hovered == Some(index) {
+            let halo = if active { 0.3 } else { 0.18 };
+            painter.circle_filled(center, NODE_RADIUS + 6.0, band_color.gamma_multiply(halo));
         }
         let radius = if dragging == Some(index) { NODE_RADIUS + 1.5 } else { NODE_RADIUS };
         // A plot-colored ring keeps the node distinct from the curve it sits on.
-        glyph(painter, center, band, radius, accent, p.plot);
+        glyph(painter, center, band, radius, band_color, p.plot);
     }
 
     // Band numbers sit above their node, or below when there is no room. A number that
@@ -621,7 +674,7 @@ fn bands(
             if above { Align2::CENTER_BOTTOM } else { Align2::CENTER_TOP },
             text,
             font.clone(),
-            if is_selected { p.label } else { p.secondary },
+            if is_selected { p.label } else { color(ui, index) },
         );
     }
 

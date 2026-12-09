@@ -16,7 +16,11 @@ use presets::PresetAction;
 const EDITOR_HEIGHT: f32 = 300.0;
 /// Over full scale by less than this still counts as fitting.
 const OVER_THRESHOLD_DB: f32 = 0.05;
-const FULL_MESSAGE: &str = "All 16 bands are in use. Remove one to add another.";
+const FULL_MESSAGE: &str = "All 32 bands are in use. Remove one to add another.";
+/// Temp-data keys for the band under the pointer: in the list, read by the graph in the
+/// same frame (the list is laid out first), and on the graph, read by the list.
+pub(crate) const LIST_HOVER: &str = "band-hover-list";
+pub(crate) const GRAPH_HOVER: &str = "band-hover-graph";
 
 /// The indices of the bands, ascending by frequency. Equal frequencies keep storage order.
 pub(crate) fn bands_by_frequency(bands: &[Band]) -> Vec<usize> {
@@ -461,6 +465,57 @@ mod ab_tests {
         // Clicking the side already playing does nothing.
         assert_eq!(click(Some(set(true)), "A"), None);
         assert_eq!(click(Some(set(true)), "\u{00d7}"), Some(AbRequest::Clear));
+    }
+}
+
+#[cfg(test)]
+mod mode_tests {
+    use super::controls::{Level, Status};
+    use super::View;
+    use crate::state::{MAX_BANDS, Mode, Settings};
+    use egui_kittest::Harness;
+    use egui_kittest::kittest::Queryable;
+
+    #[test]
+    fn the_segmented_control_switches_modes() {
+        let mut harness = Harness::builder()
+            .with_size(eframe::egui::vec2(1120.0, 640.0))
+            .build_ui_state(
+                |ui, settings: &mut Settings| {
+                    let view = View {
+                        level: Level { output_db: -20.0, clipped: false },
+                        status: Status { text: "Speakers".into(), undo: false },
+                        silent: false,
+                        sample_rate: 48_000.0,
+                        keys: true,
+                        sweep: None,
+                        sweep_open: false,
+                        sweep_ready: true,
+                        ab: None,
+                        volume_db: None,
+                        spectrum: None,
+                    };
+                    super::window(ui, settings, &mut None, &view);
+                },
+                Settings::default(),
+            );
+        harness.run();
+        assert_eq!(harness.state().eq.mode, Mode::Parametric);
+        harness.get_by_label("Graphic").click();
+        harness.run();
+        assert_eq!(harness.state().eq.mode, Mode::Graphic);
+        harness.get_by_label("Parametric").click();
+        harness.run();
+        assert_eq!(harness.state().eq.mode, Mode::Parametric);
+    }
+
+    #[test]
+    fn more_bands_fit_without_adding_filter_stages() {
+        // The audio chain already holds a stage per graphic slider; parametric bands
+        // reuse those slots, so the extra bands cost nothing until they are used.
+        assert_eq!(MAX_BANDS, 32);
+        const { assert!(crate::dsp::stages::MAX_STAGES >= 2 + MAX_BANDS) };
+        const { assert!(MAX_BANDS <= crate::dsp::graphic::MAX_FILTERS) };
     }
 }
 

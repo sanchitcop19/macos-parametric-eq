@@ -32,7 +32,7 @@ output device and volume keys keep working as usual.
 
 - **System-wide.** One EQ for everything the Mac plays on your output, with no per-app
   setup. Apps you send to another device play there untouched.
-- **Fully parametric.** Up to 16 bands, each with its own frequency (20 Hz to 20 kHz),
+- **Fully parametric.** Up to 32 bands, each with its own frequency (20 Hz to 20 kHz),
   gain (±24 dB) and Q.
 - **Five filter types.** Peak, low shelf, high shelf, low pass and high pass.
 - **Graphic mode too.** Switch to 5, 10, 15 or 31 sliders at the standard ISO
@@ -196,7 +196,7 @@ The source is here if you would rather build it yourself.
 **How do I use an AutoEq headphone profile?**
 Find your headphones on [autoeq.app](https://autoeq.app), choose "EqualizerAPO
 ParametricEq" as the equalizer app, and download the file. Import it with
-**Presets > Import…**. Up to 16 filters are used; peak, shelf and pass filters are
+**Presets > Import…**. Up to 32 filters are used; peak, shelf and pass filters are
 supported, with Q or a bandwidth in octaves.
 
 **Does EQ change apps I send to another output?**

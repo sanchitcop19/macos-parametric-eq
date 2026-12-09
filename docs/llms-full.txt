@@ -1,10 +1,10 @@
 # EQ
 
-> EQ is a free, open-source (GPL-3.0) system-wide parametric equalizer for macOS 14.2 or later. It applies an EQ to all audio the Mac plays using the Core Audio process tap API, so no virtual audio driver, BlackHole or kernel extension is needed. It has up to 16 parametric bands, a graphic mode, AutoEq and Equalizer APO ParametricEQ.txt import, a separate curve for each output device, a frequency sweep and volume-matched A/B comparison.
+> EQ is a free, open-source (GPL-3.0) system-wide parametric equalizer for macOS 14.2 or later. It applies an EQ to all audio the Mac plays using the Core Audio process tap API, so no virtual audio driver, BlackHole or kernel extension is needed. It has up to 32 parametric bands, a graphic mode, AutoEq and Equalizer APO ParametricEQ.txt import, a separate curve for each output device, a frequency sweep and volume-matched A/B comparison.
 
 Current version 0.6.0. Requires macOS 14.2 or later. Universal build, developed on Apple silicon; the Intel half is untested. The app is not notarized by Apple. It makes no network connections. There is no per-app volume or per-app EQ: one curve applies to everything on the current output.
 
-Features: up to 16 parametric bands (20 Hz to 20 kHz, plus or minus 24 dB, adjustable Q); peak, low shelf, high shelf, low pass and high pass filters; graphic mode with 5, 10, 15 or 31 sliders; bass, treble and balance; built-in and custom presets; clip-protection limiter; menu bar control.
+Features: up to 32 parametric bands (20 Hz to 20 kHz, plus or minus 24 dB, adjustable Q); peak, low shelf, high shelf, low pass and high pass filters; graphic mode with 5, 10, 15 or 31 sliders; bass, treble and balance; built-in and custom presets; clip-protection limiter; menu bar control.
 
 ---
 
@@ -34,7 +34,7 @@ One EQ for everything the Mac plays, with no per-app setup.
 
 ### Fully parametric
 
-Up to 16 bands, each with its own frequency (20 Hz to 20 kHz), gain (±24 dB) and Q.
+Up to 32 bands, each with its own frequency (20 Hz to 20 kHz), gain (±24 dB) and Q.
 
 ### Five filter types
 
@@ -167,7 +167,7 @@ On a Mac that usually raises a second problem: macOS does not include a general-
 4. **Check the headroom.** Look at the headroom in the top bar. If the boosts reach past full scale, accept the suggested preamp. With clip protection on (the default), the limiter also turns the output down for a moment instead of distorting.
 5. **Compare with bypass.** Press ⌘B to switch the EQ off and on, or use Set A and ⌥⌘B for a volume-matched comparison, and listen for what changed.
 
-EQ reads up to 16 filters from the file. Peak, low shelf, high shelf, low pass and high pass filters are supported, with either Q or a bandwidth in octaves, and a `Preamp` line is applied as the preamp. Filters of any other type, or beyond the sixteenth, are skipped.
+EQ reads up to 32 filters from the file. Peak, low shelf, high shelf, low pass and high pass filters are supported, with either Q or a bandwidth in octaves, and a `Preamp` line is applied as the preamp. Filters of any other type, or beyond the thirty-second, are skipped.
 
 Importing never replaces a preset you already have. If a preset with the same name exists, the new one gets a number.
 
@@ -236,7 +236,7 @@ Updated 21 November 2026 · Applies to EQ 0.6.0
 
 | App | What it is | EQ | Price | macOS | Source |
 | --- | --- | --- | --- | --- | --- |
-| **EQ** (this site) | Free, open-source, system-wide equalizer in the menu bar. No virtual driver; it uses the macOS process tap. | Up to 16 parametric bands, five filter types, or 5/10/15/31 graphic sliders; AutoEq import; per-output curves | Free, GPL-3.0 | 14.2 or later | [GitHub](https://github.com/dylenq/macos-parametric-eq) |
+| **EQ** (this site) | Free, open-source, system-wide equalizer in the menu bar. No virtual driver; it uses the macOS process tap. | Up to 32 parametric bands, five filter types, or 5/10/15/31 graphic sliders; AutoEq import; per-output curves | Free, GPL-3.0 | 14.2 or later | [GitHub](https://github.com/dylenq/macos-parametric-eq) |
 | **eqMac** | System audio processing with an EQ and an app volume mixer. | Basic (bass, mids, treble) and Advanced (10 bands) free; Expert EQ with unlimited bands is Pro | Basic is free; Pro is listed at $3/month, $30/year or $40 lifetime | 10.13 or later, Intel and Apple silicon | [eqmac.app](https://eqmac.app), [repo](https://github.com/bitgapp/eqMac) |
 | **SoundSource** (Rogue Amoeba) | Menu-bar audio control with per-app volume, routing, AirPlay and effects. | 10-band EQ, per app or system-wide; Audio Unit support; headphone EQ | Free limited trial; full version needs a purchased key | Recent macOS versions; see the page | [rogueamoeba.com](https://rogueamoeba.com/soundsource/) |
 | **Sound Control 3** (Static Z) | Per-app volume, effects, routing and hotkeys. | 10 or 31-band graphic EQ, with AutoEq headphone calibrations | Paid; the App Store version is a subscription | See the page | [staticz.com](https://staticz.com/soundcontrol/) |

@@ -1,7 +1,7 @@
 use super::presets;
 use super::theme::{self, Palette};
 use super::{
-    AbRequest, AbView, FULL_MESSAGE, OVER_THRESHOLD_DB, Requests, View, display_order, format_balance, format_freq,
+    AbRequest, AbView, FULL_MESSAGE, GRAPH_HOVER, LIST_HOVER, OVER_THRESHOLD_DB, Requests, View, display_order, format_balance, format_freq,
     format_gain, graphic, parse_freq, parse_gain,
 };
 use crate::dsp::effects::{Crossfeed, Effects, loudness_db};
@@ -12,15 +12,15 @@ use crate::state::{
     SLIDER_MAX_DB, Settings, SweepType, snap_balance,
 };
 use eframe::egui::{
-    Align, Button, CentralPanel, Checkbox, Color32, ComboBox, DragValue, Frame, Label, Layout,
-    Margin, Panel, ProgressBar, Response, RichText, ScrollArea, Sense, Slider, Ui, WidgetInfo,
-    WidgetType, pos2, vec2,
+    Align, Align2, Button, CentralPanel, Checkbox, Color32, ComboBox, DragValue, FontId, Frame, Id,
+    Label, Layout, Margin, Panel, ProgressBar, Response, RichText, ScrollArea, Sense, Slider,
+    Stroke, Ui, WidgetInfo, WidgetType, pos2, vec2,
 };
 use std::cell::Cell;
 
 const ROW_HEIGHT: f32 = 22.0;
 /// Column widths shared by the header and every band row.
-const NUMBER_WIDTH: f32 = 18.0;
+const NUMBER_WIDTH: f32 = 22.0;
 const TYPE_WIDTH: f32 = 116.0;
 const VALUE_WIDTH: f32 = 84.0;
 const METER_WIDTH: f32 = 96.0;
@@ -200,6 +200,32 @@ fn chevron(ui: &mut Ui, open: bool, hint: &str, p: &Palette) -> Response {
     response.on_hover_text(hint)
 }
 
+/// Mutually exclusive choices drawn as one rounded control, like a macOS segmented
+/// control: a shared track with the chosen segment filled. Returns the segment clicked,
+/// if any, with its hover text shown.
+pub fn segmented(ui: &mut Ui, options: &[(&str, bool, &str)]) -> Option<usize> {
+    let p = &theme::palette(ui);
+    let mut clicked = None;
+    Frame::new()
+        .fill(p.control)
+        .corner_radius(7)
+        .inner_margin(Margin::same(2))
+        .show(ui, |ui| {
+            ui.spacing_mut().item_spacing.x = 2.0;
+            ui.spacing_mut().button_padding = vec2(10.0, 2.0);
+            ui.visuals_mut().widgets.inactive.weak_bg_fill = Color32::TRANSPARENT;
+            ui.visuals_mut().widgets.inactive.bg_fill = Color32::TRANSPARENT;
+            for (index, &(label, selected, hint)) in options.iter().enumerate() {
+                let response = ui.selectable_label(selected, label);
+                let response = if hint.is_empty() { response } else { response.on_hover_text(hint) };
+                if response.clicked() {
+                    clicked = Some(index);
+                }
+            }
+        });
+    clicked
+}
+
 /// The sweep's settings, shown in a floating panel next to the Sweep switch: what it
 /// sweeps between, how fast, how loud, and how far along it is.
 pub fn sweep_panel(ui: &mut Ui, state: &mut EqState, marks: &mut Vec<f32>, playing: Option<(f32, f32)>) {
@@ -319,12 +345,18 @@ pub fn editor(
     let ab = view.ab.as_ref();
     row_frame(Color32::TRANSPARENT).show(ui, |ui| {
         ui.horizontal(|ui| {
-            let before = state.mode;
-            ui.selectable_value(&mut state.mode, Mode::Parametric, "Parametric")
-                .on_hover_text("Up to 16 bands of any type (⌘1)");
-            ui.selectable_value(&mut state.mode, Mode::Graphic, "Graphic")
-                .on_hover_text("Fixed bands with a slider each (⌘2)");
-            if state.mode != before {
+            let parametric = state.mode == Mode::Parametric;
+            let hints = [
+                ("Parametric", parametric, "Up to 32 bands of any type, placed anywhere (\u{2318}1)"),
+                ("Graphic", !parametric, "Fixed bands with a slider each (\u{2318}2)"),
+            ];
+            let mode = match segmented(ui, &hints) {
+                Some(0) => Mode::Parametric,
+                Some(_) => Mode::Graphic,
+                None => state.mode,
+            };
+            if mode != state.mode {
+                state.mode = mode;
                 *selected = None;
             }
             ui.add_space(12.0);
@@ -438,16 +470,14 @@ fn ab_controls(ui: &mut Ui, ab: Option<&AbView>, requests: &mut Requests) {
         return;
     };
     // The two sides as a segmented switch; clicking the other side switches.
-    for (label, is_a) in [("A", true), ("B", false)] {
-        let hint = if is_a { "Hear A, the sound you remembered" } else { "Hear B, your current settings" };
-        if ui
-            .selectable_label(ab.hearing_a == is_a, label)
-            .on_hover_text(format!("{hint} (\u{2325}\u{2318}B to switch)"))
-            .clicked()
-            && ab.hearing_a != is_a
-        {
-            requests.ab = Some(AbRequest::Toggle);
-        }
+    let sides = [
+        ("A", ab.hearing_a, "Hear A, the sound you remembered (\u{2325}\u{2318}B to switch)"),
+        ("B", !ab.hearing_a, "Hear B, your current settings (\u{2325}\u{2318}B to switch)"),
+    ];
+    if let Some(side) = segmented(ui, &sides)
+        && (side == 0) != ab.hearing_a
+    {
+        requests.ab = Some(AbRequest::Toggle);
     }
     let (trim_a, trim_b) = ab.trims;
     let text = match (trim_a < -0.05, trim_b < -0.05) {
@@ -570,9 +600,25 @@ fn band_list(ui: &mut Ui, state: &mut EqState, selected: &mut Option<usize>, req
             header(ui, VALUE_WIDTH, "Frequency");
             header(ui, VALUE_WIDTH, "Gain");
             header(ui, VALUE_WIDTH, "Q");
+            header(ui, ROW_HEIGHT, "");
+            // How to edit on the graph, where there is room for it.
+            if !state.bands.is_empty() {
+                ui.add(
+                    Label::new(
+                        RichText::new(
+                            "On the graph: drag a band to move it \u{00b7} scroll over it for Q \u{00b7} \
+                             right-click for more \u{00b7} arrow keys nudge the selected band",
+                        )
+                        .small()
+                        .color(p.secondary.gamma_multiply(0.8)),
+                    )
+                    .truncate(),
+                );
+            }
         });
     });
 
+    let mut list_hover = None;
     ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
         ui.spacing_mut().item_spacing.y = 1.0;
         if state.bands.is_empty() {
@@ -586,24 +632,41 @@ fn band_list(ui: &mut Ui, state: &mut EqState, selected: &mut Option<usize>, req
                 );
             });
         }
+        let graph_hover = ui.data(|d| d.get_temp::<usize>(Id::new(GRAPH_HOVER)));
         for (display, &index) in order.iter().enumerate() {
             let band = &mut state.bands[index];
+            // The selected row, and the one whose node is under the pointer, take a tint
+            // of the band's color, tying the row to its node on the graph.
+            let color = theme::band_color(ui, display);
             let fill = if *selected == Some(index) {
-                p.row_selected
+                color.gamma_multiply(0.16)
+            } else if graph_hover == Some(index) {
+                color.gamma_multiply(0.08)
             } else {
                 Color32::TRANSPARENT
             };
-            let row = row_frame(fill)
-                .show(ui, |ui| {
-                    ui.horizontal(|ui| band_row(ui, index, display + 1, band, p, &note)).inner
-                })
-                .inner;
+            let shown = row_frame(fill).show(ui, |ui| {
+                ui.horizontal(|ui| band_row(ui, index, display + 1, color, band, p, &note)).inner
+            });
+            if shown.response.contains_pointer() {
+                list_hover = Some(index);
+            }
+            let row = shown.inner;
             if row.touched {
                 *selected = Some(index);
             }
             if row.delete {
                 delete = Some((index, display + 1));
             }
+        }
+    });
+
+    ui.data_mut(|d| match list_hover {
+        Some(index) => {
+            d.insert_temp(Id::new(LIST_HOVER), index);
+        }
+        None => {
+            d.remove_temp::<usize>(Id::new(LIST_HOVER));
         }
     });
 
@@ -649,6 +712,7 @@ fn band_row(
     ui: &mut Ui,
     index: usize,
     number: usize,
+    color: Color32,
     band: &mut Band,
     p: &Palette,
     note: &Cell<Option<&'static str>>,
@@ -658,11 +722,7 @@ fn band_row(
         touched |= response.clicked() || response.dragged() || response.gained_focus();
     };
 
-    track(&ui.add_sized(
-        [NUMBER_WIDTH, ROW_HEIGHT],
-        Label::new(RichText::new(number.to_string()).color(p.secondary))
-            .sense(Sense::click()),
-    ));
+    track(&badge(ui, number, band.enabled, color, p));
     ui.scope(|ui| {
         // A tighter radius than buttons, so the box reads as a checkbox and not a radio button.
         let widgets = &mut ui.visuals_mut().widgets;
@@ -738,11 +798,30 @@ fn band_row(
     let delete = ui
         .add_sized(
             [ROW_HEIGHT, ROW_HEIGHT],
-            Button::new(RichText::new("−").color(p.secondary)).frame(false),
+            Button::new(RichText::new("\u{2212}").color(p.secondary)).frame(false),
         )
         .on_hover_text("Delete Band")
         .clicked();
     RowResult { touched, delete }
+}
+
+/// The band's number in a dot of its color, matching its node on the graph. Hollow while
+/// the band is off.
+fn badge(ui: &mut Ui, number: usize, enabled: bool, color: Color32, p: &Palette) -> Response {
+    let (rect, response) = ui.allocate_exact_size(vec2(NUMBER_WIDTH, ROW_HEIGHT), Sense::click());
+    let text = number.to_string();
+    response.widget_info(|| WidgetInfo::labeled(WidgetType::Label, true, format!("Band {text}")));
+    let radius = 9.0;
+    let painter = ui.painter();
+    let font = FontId::proportional(if number >= 10 { theme::CAPTION } else { theme::SMALL });
+    if enabled {
+        painter.circle_filled(rect.center(), radius, color);
+        painter.text(rect.center(), Align2::CENTER_CENTER, text, font, theme::text_on(color));
+    } else {
+        painter.circle_stroke(rect.center(), radius - 0.75, Stroke::new(1.5, color.gamma_multiply(0.7)));
+        painter.text(rect.center(), Align2::CENTER_CENTER, text, font, p.secondary);
+    }
+    response
 }
 
 #[cfg(test)]

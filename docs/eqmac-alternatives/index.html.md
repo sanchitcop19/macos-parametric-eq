@@ -14,7 +14,7 @@ Updated 21 November 2026 · Applies to EQ 0.6.0
 
 | App | What it is | EQ | Price | macOS | Source |
 | --- | --- | --- | --- | --- | --- |
-| **EQ** (this site) | Free, open-source, system-wide equalizer in the menu bar. No virtual driver; it uses the macOS process tap. | Up to 16 parametric bands, five filter types, or 5/10/15/31 graphic sliders; AutoEq import; per-output curves | Free, GPL-3.0 | 14.2 or later | [GitHub](https://github.com/dylenq/macos-parametric-eq) |
+| **EQ** (this site) | Free, open-source, system-wide equalizer in the menu bar. No virtual driver; it uses the macOS process tap. | Up to 32 parametric bands, five filter types, or 5/10/15/31 graphic sliders; AutoEq import; per-output curves | Free, GPL-3.0 | 14.2 or later | [GitHub](https://github.com/dylenq/macos-parametric-eq) |
 | **eqMac** | System audio processing with an EQ and an app volume mixer. | Basic (bass, mids, treble) and Advanced (10 bands) free; Expert EQ with unlimited bands is Pro | Basic is free; Pro is listed at $3/month, $30/year or $40 lifetime | 10.13 or later, Intel and Apple silicon | [eqmac.app](https://eqmac.app), [repo](https://github.com/bitgapp/eqMac) |
 | **SoundSource** (Rogue Amoeba) | Menu-bar audio control with per-app volume, routing, AirPlay and effects. | 10-band EQ, per app or system-wide; Audio Unit support; headphone EQ | Free limited trial; full version needs a purchased key | Recent macOS versions; see the page | [rogueamoeba.com](https://rogueamoeba.com/soundsource/) |
 | **Sound Control 3** (Static Z) | Per-app volume, effects, routing and hotkeys. | 10 or 31-band graphic EQ, with AutoEq headphone calibrations | Paid; the App Store version is a subscription | See the page | [staticz.com](https://staticz.com/soundcontrol/) |
