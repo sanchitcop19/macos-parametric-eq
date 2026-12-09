@@ -121,13 +121,15 @@ pub(super) fn song_fix(ui: &mut Ui, smart: &mut SmartSettings, gains: [f32; FILT
     ui.label(RichText::new(status).small().color(p.secondary));
 
     ui.add_enabled_ui(smart.enabled, |ui| {
-        ui.label("Strength");
-        ui.spacing_mut().slider_width = ui.available_width() - 64.0;
-        ui.add(
-            Slider::new(&mut smart.strength, STRENGTH_RANGE)
-                .step_by(0.05)
-                .custom_formatter(|v, _| format!("{:.0}%", v * 100.0)),
-        );
+        ui.horizontal(|ui| {
+            ui.label(RichText::new("Strength").small().color(p.secondary));
+            ui.spacing_mut().slider_width = ui.available_width() - 76.0;
+            ui.add(
+                Slider::new(&mut smart.strength, STRENGTH_RANGE)
+                    .step_by(0.05)
+                    .custom_formatter(|v, _| format!("{:.0}%", v * 100.0)),
+            );
+        });
         hint(ui, "Down: songs keep their character", "Up: songs sound more alike");
     });
 

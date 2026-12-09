@@ -642,10 +642,11 @@ impl App {
         }
     }
 
-    /// Puts a headphone's correction on the current output, as a preset named after it.
+    /// Puts a headphone's correction on the current output, as a preset named after it, at
+    /// the strength set on the Headphone fix card.
     /// Choosing the same headphone again applies that preset rather than adding another.
     fn use_headphone(&mut self, headphone: &Headphone) {
-        let curve = headphone.curve();
+        let curve = headphone.curve_at(self.settings.headphone_strength);
         let name: String = headphone.name.chars().take(MAX_PRESET_NAME).collect();
         let name = name.trim().to_owned();
         self.history.commit();
