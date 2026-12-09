@@ -598,6 +598,8 @@ mod tests {
             sweep: None,
             sample_rate: 48_000.0,
             spectrum: rtrb::RingBuffer::new(4).0,
+            analyzer: Analyzer::new(48_000.0),
+            readings: rtrb::RingBuffer::new(4).0,
         };
         let near = |a: f32, b: f32| (a - b).abs() < 1e-3;
         assert!(near(mix(&mut callback, &[0.4, 0.0]), 0.2), "the main tap through the main EQ");
