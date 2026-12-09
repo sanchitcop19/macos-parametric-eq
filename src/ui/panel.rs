@@ -108,7 +108,7 @@ pub fn show(ui: &mut Ui, settings: &mut Settings, view: &PanelView) -> Vec<Actio
 
 /// The song fix: on or off, what it is doing now, how strongly it works, and the heavy
 /// & prog tuning.
-fn song_fix(ui: &mut Ui, smart: &mut SmartSettings, gains: [f32; FILTERS]) {
+pub(super) fn song_fix(ui: &mut Ui, smart: &mut SmartSettings, gains: [f32; FILTERS]) {
     let p = &theme::palette(ui);
     heading(ui, "Song fix", Some(("Song fix on", &mut smart.enabled)));
     let status = if !smart.enabled {
@@ -142,7 +142,7 @@ fn song_fix(ui: &mut Ui, smart: &mut SmartSettings, gains: [f32; FILTERS]) {
 
 /// A bold row label, with an on/off switch, named for assistive tools, at the right end
 /// if one is given.
-fn heading(ui: &mut Ui, text: &str, switched: Option<(&'static str, &mut bool)>) {
+pub(super) fn heading(ui: &mut Ui, text: &str, switched: Option<(&'static str, &mut bool)>) {
     let p = &theme::palette(ui);
     ui.horizontal(|ui| {
         ui.label(RichText::new(text).strong());
@@ -155,7 +155,7 @@ fn heading(ui: &mut Ui, text: &str, switched: Option<(&'static str, &mut bool)>)
 }
 
 /// What turning a setting down and up does, at either end of its slider.
-fn hint(ui: &mut Ui, down: &str, up: &str) {
+pub(super) fn hint(ui: &mut Ui, down: &str, up: &str) {
     let p = &theme::palette(ui);
     ui.horizontal(|ui| {
         ui.label(RichText::new(format!("\u{2190} {down}")).small().color(p.secondary));

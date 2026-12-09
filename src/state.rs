@@ -208,12 +208,18 @@ pub struct EqState {
     #[serde(default)]
     pub graphic: Graphic,
     pub preamp_db: f32,
-    /// Low shelf at 100 Hz, applied in both modes.
+    /// Low shelf, applied in both modes.
     #[serde(default)]
     pub bass_db: f32,
-    /// High shelf at 10 kHz, applied in both modes.
+    /// High shelf, applied in both modes.
     #[serde(default)]
     pub treble_db: f32,
+    /// Where the bass shelf starts, in Hz: higher reaches into voices.
+    #[serde(default = "default_bass_hz")]
+    pub bass_hz: f32,
+    /// Where the treble shelf starts, in Hz: lower reaches into voices and guitars.
+    #[serde(default = "default_treble_hz")]
+    pub treble_hz: f32,
     /// -1 is fully left, 1 fully right. Only the opposite channel is turned down.
     #[serde(default)]
     pub balance: f32,
@@ -224,6 +230,19 @@ pub struct EqState {
     /// A diagnostic frequency sweep, off by default.
     #[serde(default = "Sweep::default_sweep")]
     pub sweep: Sweep,
+}
+
+/// The range the bass shelf's corner can be set in, in Hz.
+pub const BASS_HZ_RANGE: std::ops::RangeInclusive<f32> = 40.0..=250.0;
+/// The range the treble shelf's corner can be set in, in Hz.
+pub const TREBLE_HZ_RANGE: std::ops::RangeInclusive<f32> = 2_000.0..=16_000.0;
+
+fn default_bass_hz() -> f32 {
+    crate::dsp::stages::BASS_HZ as f32
+}
+
+fn default_treble_hz() -> f32 {
+    crate::dsp::stages::TREBLE_HZ as f32
 }
 
 fn default_bands() -> Vec<Band> {
@@ -246,6 +265,8 @@ impl Default for EqState {
             preamp_db: 0.0,
             bass_db: 0.0,
             treble_db: 0.0,
+            bass_hz: default_bass_hz(),
+            treble_hz: default_treble_hz(),
             balance: 0.0,
             bypass: false,
             clip_protection: true,
@@ -310,6 +331,8 @@ impl EqState {
             preamp_db: self.preamp_db,
             bass_db: self.bass_db,
             treble_db: self.treble_db,
+            bass_hz: self.bass_hz,
+            treble_hz: self.treble_hz,
             balance: self.balance,
         }
     }
@@ -321,6 +344,8 @@ impl EqState {
         self.preamp_db = curve.preamp_db;
         self.bass_db = curve.bass_db;
         self.treble_db = curve.treble_db;
+        self.bass_hz = curve.bass_hz;
+        self.treble_hz = curve.treble_hz;
         self.balance = curve.balance;
     }
 
@@ -331,6 +356,9 @@ impl EqState {
         self.preamp_db = clamp_finite(self.preamp_db, -MAX_GAIN_DB, MAX_GAIN_DB, 0.0);
         self.bass_db = clamp_finite(self.bass_db, -SLIDER_MAX_DB, SLIDER_MAX_DB, 0.0);
         self.treble_db = clamp_finite(self.treble_db, -SLIDER_MAX_DB, SLIDER_MAX_DB, 0.0);
+        let (bass, treble) = (BASS_HZ_RANGE, TREBLE_HZ_RANGE);
+        self.bass_hz = clamp_finite(self.bass_hz, *bass.start(), *bass.end(), default_bass_hz());
+        self.treble_hz = clamp_finite(self.treble_hz, *treble.start(), *treble.end(), default_treble_hz());
         self.balance = snap_balance(self.balance);
         self.sweep.clamp();
     }
@@ -350,6 +378,10 @@ pub struct Curve {
     pub bass_db: f32,
     #[serde(default)]
     pub treble_db: f32,
+    #[serde(default = "default_bass_hz")]
+    pub bass_hz: f32,
+    #[serde(default = "default_treble_hz")]
+    pub treble_hz: f32,
     #[serde(default)]
     pub balance: f32,
 }
@@ -392,6 +424,8 @@ impl Curve {
             && near(self.preamp_db, other.preamp_db)
             && near(self.bass_db, other.bass_db)
             && near(self.treble_db, other.treble_db)
+            && near_freq(self.bass_hz, other.bass_hz)
+            && near_freq(self.treble_hz, other.treble_hz)
             && near(self.balance, other.balance)
     }
 }
@@ -541,6 +575,9 @@ pub struct Settings {
     /// Smart EQ, and what it has learned about the music played.
     #[serde(default)]
     pub smart: crate::smart::SmartSettings,
+    /// The window shows every band instead of the simple settings.
+    #[serde(default)]
+    pub show_bands: bool,
 }
 
 /// Most marks kept for one output.
@@ -587,6 +624,7 @@ impl Default for Settings {
             effects: Default::default(),
             headphones_checked: BTreeSet::new(),
             smart: Default::default(),
+            show_bands: false,
         }
     }
 }

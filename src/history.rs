@@ -54,6 +54,8 @@ pub(crate) fn edited(a: &EqState, b: &EqState) -> bool {
         || a.preamp_db != b.preamp_db
         || a.bass_db != b.bass_db
         || a.treble_db != b.treble_db
+        || a.bass_hz != b.bass_hz
+        || a.treble_hz != b.treble_hz
         || a.balance != b.balance
 }
 

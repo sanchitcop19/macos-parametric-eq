@@ -1275,6 +1275,7 @@ impl eframe::App for App {
             sweep_open: self.sweep_open,
             sweep_ready: self.running.is_some(),
             volume_db: self.volume_db,
+            smart_gains: self.smart.gains,
             ab: self.ab.as_ref().map(|ab| AbView {
                 hearing_a: ab.hearing_a,
                 trims: ab.trims(&self.settings.eq, self.sample_rate()),
