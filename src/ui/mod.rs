@@ -3,6 +3,7 @@ pub mod curve;
 pub mod graphic;
 pub mod headphones;
 pub mod listen;
+pub mod panel;
 pub mod presets;
 pub mod rules;
 #[cfg(test)]

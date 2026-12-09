@@ -1,6 +1,8 @@
 use crate::menu::{self, Command, MenuState, PresetItems};
 use muda::{CheckMenuItem, MenuItem, PredefinedMenuItem, Submenu};
-use tray_icon::{Icon, TrayIcon, TrayIconBuilder};
+use eframe::egui;
+use std::sync::mpsc;
+use tray_icon::{Icon, MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent};
 
 /// Pixels per side: 18 pt, the height of a menu bar icon, at 2x.
 const ICON_SIZE: u32 = 36;
@@ -61,6 +63,8 @@ impl Tray {
         let icon = TrayIconBuilder::new()
             .with_icon_templated(icon())
             .with_tooltip("EQ")
+            // A left click opens the panel (see `clicks`); a right click, the menu.
+            .with_menu_on_left_click(false)
             .with_menu(Box::new(menu.clone()))
             .build()?;
         Ok(Tray {
@@ -84,4 +88,24 @@ impl Tray {
         self.heavy.set_checked(state.heavy);
         self.login.set_checked(state.open_at_login);
     }
+}
+
+/// Left clicks on the menu bar icon, each with where the icon is: its left edge and width
+/// in pixels, counted from the left of the main display. Each wakes the app.
+pub fn clicks(ctx: &egui::Context) -> mpsc::Receiver<(f64, f64)> {
+    let (sender, receiver) = mpsc::channel();
+    let ctx = ctx.clone();
+    TrayIconEvent::set_event_handler(Some(move |event: TrayIconEvent| {
+        if let TrayIconEvent::Click {
+            rect,
+            button: MouseButton::Left,
+            button_state: MouseButtonState::Up,
+            ..
+        } = event
+        {
+            _ = sender.send((rect.position.x, f64::from(rect.size.width)));
+            ctx.request_repaint();
+        }
+    }));
+    receiver
 }

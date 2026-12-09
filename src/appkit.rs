@@ -1,7 +1,7 @@
 use objc2::MainThreadMarker;
 use objc2_app_kit::{
-    NSApplication, NSApplicationActivationOptions, NSApplicationActivationPolicy, NSRunningApplication,
-    NSWorkspace,
+    NSApplication, NSApplicationActivationOptions, NSApplicationActivationPolicy, NSEvent, NSRunningApplication,
+    NSScreen, NSWindowButton, NSWorkspace,
 };
 
 fn app() -> Option<objc2::rc::Retained<NSApplication>> {
@@ -57,4 +57,62 @@ pub fn running_apps() -> Vec<(String, String)> {
     apps.sort_by_key(|(_, name)| name.to_lowercase());
     apps.dedup_by(|a, b| a.0 == b.0);
     apps
+}
+
+/// A display, in points with the origin at the top left of the main display, as window
+/// positions are given.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Screen {
+    /// Pixels per point.
+    pub scale: f32,
+    /// The area windows can use, below the menu bar and beside the Dock: left, top, width
+    /// and height.
+    pub visible: [f32; 4],
+}
+
+/// The display the pointer is on, as when the menu bar icon is clicked.
+pub fn screen_at_pointer() -> Option<Screen> {
+    let mtm = MainThreadMarker::new()?;
+    let screens = NSScreen::screens(mtm);
+    // AppKit counts up from the bottom of the main display, the first in the list.
+    let main_height = screens.firstObject()?.frame().size.height;
+    let pointer = NSEvent::mouseLocation();
+    let contains = |screen: &NSScreen| {
+        let frame = screen.frame();
+        (frame.origin.x..=frame.origin.x + frame.size.width).contains(&pointer.x)
+            && (frame.origin.y..=frame.origin.y + frame.size.height).contains(&pointer.y)
+    };
+    let screen = screens.iter().find(|screen| contains(screen)).or_else(|| screens.firstObject())?;
+    let visible = screen.visibleFrame();
+    Some(Screen {
+        scale: screen.backingScaleFactor() as f32,
+        visible: [
+            visible.origin.x as f32,
+            (main_height - visible.origin.y - visible.size.height) as f32,
+            visible.size.width as f32,
+            visible.size.height as f32,
+        ],
+    })
+}
+
+/// Shows or hides the close, minimize and zoom buttons of the windows titled `title`.
+pub fn show_window_buttons(title: &str, shown: bool) {
+    let Some(app) = app() else {
+        return;
+    };
+    for window in app.windows().iter().filter(|window| window.title().to_string() == title) {
+        for kind in [NSWindowButton::CloseButton, NSWindowButton::MiniaturizeButton, NSWindowButton::ZoomButton] {
+            if let Some(button) = window.standardWindowButton(kind) {
+                button.setHidden(!shown);
+            }
+        }
+    }
+}
+
+/// Opens the part of System Settings where EQ is allowed to hear system audio.
+pub fn open_audio_capture_settings() {
+    const PANE: &str = "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture";
+    if let Err(error) = std::process::Command::new("open").arg(PANE).spawn() {
+        eprintln!("could not open System Settings: {error}");
+    }
 }

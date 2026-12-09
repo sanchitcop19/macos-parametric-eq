@@ -16,9 +16,10 @@ use crate::smart::{self, Smart};
 use crate::state::{LoadProblem, MAX_BANDS, MAX_PRESET_NAME, Mode, Settings};
 use crate::ui::controls::{Level, Status};
 use crate::ui::presets::{self, Dialog, Outcome, PresetAction};
-use crate::ui::{self, AbRequest, AbView, View, listen, theme};
+use crate::tray;
+use crate::ui::{self, AbRequest, AbView, View, listen, panel, theme};
 use crate::update;
-use eframe::egui::{self, ViewportCommand};
+use eframe::egui::{self, Pos2, Rect, ViewportCommand, Vec2, pos2, vec2};
 use objc2_core_audio::AudioObjectID;
 use std::path::Path;
 use std::sync::mpsc;
@@ -41,6 +42,16 @@ const RETRY_MAX: Duration = Duration::from_secs(60);
 const CLIP_HOLD: Duration = Duration::from_secs(2);
 const SILENCE_HINT_AFTER: Duration = Duration::from_secs(8);
 const NOTICE_HOLD: Duration = Duration::from_secs(6);
+/// The full window's size when it has none saved.
+const FULL_SIZE: Vec2 = vec2(1120.0, 640.0);
+const FULL_MIN_SIZE: Vec2 = vec2(640.0, 440.0);
+/// The panel's height before its content has been measured.
+const PANEL_HEIGHT: f32 = 470.0;
+/// The panel's own window, used while the full window is open.
+const PANEL_TITLE: &str = "EQ Menu";
+/// A click on the menu bar icon this soon after the panel closed is the click that closed
+/// it, which would otherwise open it again.
+const PANEL_REOPEN_AFTER: Duration = Duration::from_millis(400);
 /// How long a message about lost or unsaved settings stays.
 const WARNING_HOLD: Duration = Duration::from_secs(20);
 const DEFAULT_SAMPLE_RATE: f64 = 48_000.0;
@@ -56,6 +67,20 @@ struct Notice {
     hold: Duration,
     /// The history serial at which the message's Undo still undoes its edit.
     undo: Option<u64>,
+}
+
+/// The menu bar panel, while it is open.
+#[derive(Clone, Copy, Debug)]
+struct Panel {
+    /// Shown in the main window, which is closed otherwise and takes the panel's shape.
+    /// While the full window is open, the panel has a window of its own.
+    in_main: bool,
+    /// Top left, in points, under the menu bar icon.
+    at: Pos2,
+    /// It has had the keyboard focus, so losing it means the user clicked elsewhere.
+    focused: bool,
+    /// The content's height in points, which the window follows.
+    height: f32,
 }
 
 /// Apps playing through a preset of their own: each one's bundle ID and processes.
@@ -153,6 +178,16 @@ pub struct App {
     /// The Smart EQ & Compare window is open, with this comparison. Closed, you hear your
     /// own sound.
     listen: Option<Compare>,
+    /// The menu bar panel, while it is open.
+    panel: Option<Panel>,
+    /// When the panel last closed.
+    panel_closed_at: Option<Instant>,
+    /// The main window has the panel's shape, kept until the full window is shown again.
+    main_is_panel: bool,
+    /// The full window's last place and size, to give back after it was the panel.
+    full_rect: Option<Rect>,
+    /// Left clicks on the menu bar icon.
+    tray_clicks: mpsc::Receiver<(f64, f64)>,
 }
 
 impl App {
@@ -197,6 +232,11 @@ impl App {
             smart: Smart::default(),
             library_saved_at: Instant::now(),
             listen: None,
+            panel: None,
+            panel_closed_at: None,
+            main_is_panel: false,
+            full_rect: None,
+            tray_clicks: tray::clicks(ctx),
             menu: AppMenu::install(ctx)
                 .inspect_err(|error| eprintln!("could not build the menu bar: {error}"))
                 .ok(),
@@ -660,6 +700,12 @@ impl App {
     }
 
     fn show_window(&mut self, ctx: &egui::Context) {
+        if self.panel.is_some_and(|panel| panel.in_main) {
+            self.panel = None;
+        }
+        if std::mem::take(&mut self.main_is_panel) {
+            self.restore_full_shape(ctx);
+        }
         self.hidden = false;
         self.settings.window_hidden = false;
         self.mark_changed();
@@ -670,12 +716,139 @@ impl App {
 
     /// Closes the window but keeps equalizing, reachable from the menu bar and the Dock.
     fn hide_window(&mut self, ctx: &egui::Context) {
+        if !self.main_is_panel {
+            self.full_rect = full_rect(ctx);
+        }
         self.hidden = true;
         self.left_foreground = false;
         self.settings.window_hidden = true;
         self.mark_changed();
         ctx.send_viewport_cmd(ViewportCommand::Visible(false));
         appkit::hide();
+    }
+
+    /// Opens the panel under the menu bar icon, whose left edge and width in pixels are
+    /// given, or closes it if it is open.
+    fn tray_clicked(&mut self, ctx: &egui::Context, (left, width): (f64, f64)) {
+        if self.panel.is_some() {
+            self.close_panel(ctx);
+            return;
+        }
+        if self.panel_closed_at.is_some_and(|t| t.elapsed() < PANEL_REOPEN_AFTER) {
+            return;
+        }
+        let screen = appkit::screen_at_pointer();
+        let scale = f64::from(screen.map_or(2.0, |s| s.scale));
+        let center = ((left + width / 2.0) / scale) as f32;
+        let at = panel_position(center, screen.map(|s| s.visible));
+        let in_main = self.hidden;
+        let height = PANEL_HEIGHT;
+        self.panel = Some(Panel { in_main, at, focused: false, height });
+        if in_main {
+            self.main_is_panel = true;
+            ctx.send_viewport_cmd(ViewportCommand::MinInnerSize(Vec2::ZERO));
+            ctx.send_viewport_cmd(ViewportCommand::InnerSize(vec2(panel::WIDTH, height)));
+            ctx.send_viewport_cmd(ViewportCommand::OuterPosition(at));
+            ctx.send_viewport_cmd(ViewportCommand::Resizable(false));
+            ctx.send_viewport_cmd(ViewportCommand::WindowLevel(egui::viewport::WindowLevel::AlwaysOnTop));
+            appkit::show_window_buttons("EQ", false);
+            ctx.send_viewport_cmd(ViewportCommand::Visible(true));
+            ctx.send_viewport_cmd(ViewportCommand::Focus);
+        }
+        appkit::activate();
+    }
+
+    fn close_panel(&mut self, ctx: &egui::Context) {
+        let Some(panel) = self.panel.take() else {
+            return;
+        };
+        self.panel_closed_at = Some(Instant::now());
+        if panel.in_main {
+            // Back to running from the menu bar, without the window showing again.
+            self.left_foreground = false;
+            ctx.send_viewport_cmd(ViewportCommand::Visible(false));
+            appkit::hide();
+        }
+        // A panel with a window of its own closes by not being shown again.
+    }
+
+    /// Gives the main window its full place and size back after it was the panel.
+    fn restore_full_shape(&mut self, ctx: &egui::Context) {
+        ctx.send_viewport_cmd(ViewportCommand::WindowLevel(egui::viewport::WindowLevel::Normal));
+        ctx.send_viewport_cmd(ViewportCommand::Resizable(true));
+        ctx.send_viewport_cmd(ViewportCommand::MinInnerSize(FULL_MIN_SIZE));
+        let rect = self.full_rect.unwrap_or_else(|| {
+            // Never shown yet: centered on the display in use.
+            let [x, y, w, h] = appkit::screen_at_pointer().map_or([0.0, 25.0, 1440.0, 875.0], |s| s.visible);
+            Rect::from_center_size(pos2(x + w / 2.0, y + h / 2.0), FULL_SIZE)
+        });
+        ctx.send_viewport_cmd(ViewportCommand::InnerSize(rect.size()));
+        ctx.send_viewport_cmd(ViewportCommand::OuterPosition(rect.min));
+        appkit::show_window_buttons("EQ", true);
+    }
+
+    /// Lays out the panel's content and acts on what it asks. Returns the height the
+    /// content needs, in points.
+    fn panel_ui(&mut self, ui: &mut egui::Ui) -> f32 {
+        let view = panel::PanelView {
+            output: self.running.as_ref().map(|r| r.device_name.as_str()),
+            silent: self.silent(),
+            gains: self.smart.gains,
+        };
+        let p = theme::palette(ui);
+        let frame = egui::Frame::new().fill(p.window).inner_margin(egui::Margin::same(panel::MARGIN));
+        let mut actions = Vec::new();
+        let mut height = 0.0;
+        egui::CentralPanel::default().frame(frame).show(ui, |ui| {
+            actions = panel::show(ui, &mut self.settings, &view);
+            height = ui.min_rect().height() + 2.0 * f32::from(panel::MARGIN);
+        });
+        let ctx = ui.ctx().clone();
+        for action in actions {
+            match action {
+                panel::Action::AllowAudio => {
+                    appkit::open_audio_capture_settings();
+                    self.close_panel(&ctx);
+                }
+                panel::Action::OpenFull => {
+                    if self.panel.is_some_and(|panel| panel.in_main) {
+                        // The main window turns back into the full window.
+                        self.show_window(&ctx);
+                    } else {
+                        // The full window is already open behind the panel's own window.
+                        self.close_panel(&ctx);
+                        ctx.send_viewport_cmd_to(egui::ViewportId::ROOT, ViewportCommand::Focus);
+                        appkit::activate();
+                    }
+                }
+                panel::Action::Close => self.close_panel(&ctx),
+                panel::Action::Quit => {
+                    self.quitting = true;
+                    self.save();
+                    ctx.send_viewport_cmd_to(egui::ViewportId::ROOT, ViewportCommand::Close);
+                }
+            }
+        }
+        height.max(1.0)
+    }
+
+    /// Closes the panel once it has lost the focus to a click elsewhere.
+    fn follow_panel_focus(&mut self, ctx: &egui::Context, focused: Option<bool>) {
+        let Some(panel) = &mut self.panel else {
+            return;
+        };
+        match focused {
+            Some(true) => panel.focused = true,
+            Some(false) if panel.focused => self.close_panel(ctx),
+            _ => {}
+        }
+    }
+
+    /// Either running without a sound, or still waiting to start since EQ opened, which is
+    /// also what a refused audio capture prompt looks like.
+    fn silent(&self) -> bool {
+        (self.running.is_some() && self.waiting_for_audio.is_some_and(|t| t.elapsed() > SILENCE_HINT_AFTER))
+            || (!self.heard_audio && self.starting.as_ref().is_some_and(|s| s.since.elapsed() > SILENCE_HINT_AFTER))
     }
 
     fn toggle_login(&mut self) {
@@ -936,9 +1109,11 @@ impl App {
     }
 
     /// Quits so a downloaded update can be swapped in and reopened, once nobody is using the
-    /// window: it is closed or behind another app, with no sheet, drag or sweep under way.
+    /// window: it is closed or behind another app, with no sheet, menu bar panel, drag or
+    /// sweep under way.
     fn restart_for_update(&mut self, ctx: &egui::Context, pointer_down: bool) {
         let busy = self.dialog.is_some()
+            || self.panel.is_some()
             || pointer_down
             || self.settings.eq.sweep.enabled
             || (!self.hidden && appkit::is_active());
@@ -973,6 +1148,24 @@ impl App {
     }
 }
 
+/// The full window's place and size now, while it is not the panel.
+fn full_rect(ctx: &egui::Context) -> Option<Rect> {
+    ctx.input(|i| {
+        let viewport = i.viewport();
+        Some(Rect::from_min_size(viewport.outer_rect?.min, viewport.inner_rect?.size()))
+    })
+}
+
+/// Where the panel goes: centred under the menu bar icon at `center`, in points, kept on
+/// the display's usable area, given as left, top, width and height.
+fn panel_position(center: f32, visible: Option<[f32; 4]>) -> Pos2 {
+    const GAP: f32 = 6.0;
+    let [x, y, w, _] = visible.unwrap_or([0.0, 25.0, 1440.0, 875.0]);
+    let most = x + w - panel::WIDTH - GAP;
+    let left = (center - panel::WIDTH / 2.0).min(most).max(x + GAP);
+    pos2(left, y + GAP)
+}
+
 impl eframe::App for App {
     /// Everything that has to keep going while the window is closed.
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
@@ -984,7 +1177,11 @@ impl eframe::App for App {
         self.read_spectrum(dt);
         self.follow_music(dt);
 
-        if self.hidden {
+        if let Some(click) = self.tray_clicks.try_iter().last() {
+            self.tray_clicked(ctx, click);
+        }
+        // While the panel is open in the main window, EQ is in front by the user's choice.
+        if self.hidden && !self.panel.is_some_and(|panel| panel.in_main) {
             if !appkit::is_active() {
                 self.left_foreground = true;
             } else if self.left_foreground {
@@ -1022,6 +1219,28 @@ impl eframe::App for App {
             self.last_accent_poll = Instant::now();
             theme::sync_accent(ui.ctx());
         }
+        // The main window is the panel: nothing else is shown.
+        if self.panel.is_some_and(|panel| panel.in_main) {
+            let ctx = ui.ctx().clone();
+            if ui.input(|i| i.viewport().close_requested()) && !self.quitting {
+                ctx.send_viewport_cmd(ViewportCommand::CancelClose);
+                self.close_panel(&ctx);
+            }
+            let before = self.settings.clone();
+            let height = self.panel_ui(ui);
+            if let Some(panel) = &mut self.panel
+                && panel.in_main
+                && (panel.height - height).abs() > 1.0
+            {
+                panel.height = height;
+                ctx.send_viewport_cmd(ViewportCommand::InnerSize(vec2(panel::WIDTH, height)));
+            }
+            self.follow_panel_focus(&ctx, ui.input(|i| i.viewport().focused));
+            let pointer_down = ui.input(|i| i.pointer.any_down());
+            self.finish_edits(&before, pointer_down);
+            self.sync_menu(&ctx);
+            return;
+        }
         // Closing the window leaves EQ running in the menu bar; only Quit stops it.
         if ui.input(|i| i.viewport().close_requested()) && !self.quitting {
             ui.ctx().send_viewport_cmd(ViewportCommand::CancelClose);
@@ -1048,12 +1267,7 @@ impl eframe::App for App {
                 clipped: self.clipped_at.is_some_and(|t| t.elapsed() < CLIP_HOLD),
             },
             status: self.status(),
-            // Either running without a sound, or still waiting to start since EQ opened,
-            // which is also what a refused audio capture prompt looks like.
-            silent: (self.running.is_some()
-                && self.waiting_for_audio.is_some_and(|t| t.elapsed() > SILENCE_HINT_AFTER))
-                || (!self.heard_audio
-                    && self.starting.as_ref().is_some_and(|s| s.since.elapsed() > SILENCE_HINT_AFTER)),
+            silent: self.silent(),
             sample_rate: self.sample_rate(),
             // While a sheet is open, the keyboard belongs to it.
             keys: self.dialog.is_none(),
@@ -1132,6 +1346,33 @@ impl eframe::App for App {
             }
         }
 
+        if let Some(panel) = self.panel.filter(|panel| !panel.in_main) {
+            let ctx = ui.ctx().clone();
+            let builder = egui::ViewportBuilder::default()
+                .with_title(PANEL_TITLE)
+                .with_inner_size(vec2(panel::WIDTH, panel.height))
+                .with_position(panel.at)
+                .with_resizable(false)
+                .with_window_level(egui::viewport::WindowLevel::AlwaysOnTop)
+                .with_fullsize_content_view(true)
+                .with_titlebar_shown(false)
+                .with_titlebar_buttons_shown(false)
+                .with_active(true);
+            let (height, focused, closed) =
+                ctx.show_viewport_immediate(egui::ViewportId::from_hash_of(PANEL_TITLE), builder, |ui, _| {
+                    let height = self.panel_ui(ui);
+                    let input = ui.input(|i| (i.viewport().focused, i.viewport().close_requested()));
+                    (height, input.0, input.1)
+                });
+            if let Some(panel) = &mut self.panel {
+                panel.height = height;
+            }
+            if closed {
+                self.close_panel(&ctx);
+            }
+            self.follow_panel_focus(&ctx, focused);
+        }
+
         let pointer_down = ui.input(|i| i.pointer.any_down());
         self.finish_edits(&before, pointer_down);
         self.sync_menu(ui.ctx());
@@ -1141,5 +1382,22 @@ impl eframe::App for App {
         self.save();
         // Stop processing before the window goes away so system audio is restored cleanly.
         self.running = None;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_panel_opens_under_the_icon_and_stays_on_the_display() {
+        let display = Some([0.0, 25.0, 1440.0, 875.0]);
+        // Under an icon in the middle of the menu bar.
+        assert_eq!(panel_position(1000.0, display), pos2(1000.0 - panel::WIDTH / 2.0, 31.0));
+        // Near the right edge, it moves left to stay whole.
+        assert_eq!(panel_position(1430.0, display), pos2(1440.0 - panel::WIDTH - 6.0, 31.0));
+        // On a second display to the left of the main one.
+        let left = Some([-1920.0, 25.0, 1920.0, 1055.0]);
+        assert_eq!(panel_position(-1900.0, left), pos2(-1914.0, 31.0));
     }
 }

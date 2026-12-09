@@ -43,10 +43,12 @@ const SONG_MIN_SECONDS: f32 = 3.0;
 const LIBRARY_SECONDS: f32 = 3.0 * 3600.0;
 /// Listening needed before the average is trusted.
 const LIBRARY_MIN_SECONDS: f32 = 60.0;
-/// How much of the difference from the average is made up.
-const STRENGTH: f32 = 0.6;
-/// No region moves further than this, in dB.
-const MAX_CORRECTION_DB: f32 = 3.0;
+/// How much of the difference from the average is made up, unless the user changes it.
+pub const DEFAULT_STRENGTH: f32 = 0.6;
+/// The range the strength can be set in.
+pub const STRENGTH_RANGE: std::ops::RangeInclusive<f32> = 0.2..=1.0;
+/// No region moves further than this, in dB, for each unit of strength: 3 dB by default.
+const MAX_CORRECTION_DB_PER_STRENGTH: f32 = 5.0;
 /// Fastest change, in dB a second.
 const GLIDE_DB_PER_SECOND: f32 = 1.0;
 
@@ -59,7 +61,7 @@ pub struct Library {
     pub seconds: f32,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct SmartSettings {
     /// Each song is balanced as it plays.
     #[serde(default)]
@@ -67,8 +69,22 @@ pub struct SmartSettings {
     /// The heavy & prog tuning is added.
     #[serde(default)]
     pub heavy: bool,
+    /// How much of the difference from your usual sound is made up, within
+    /// [`STRENGTH_RANGE`]. More makes songs sound more alike; less keeps each one's character.
+    #[serde(default = "default_strength")]
+    pub strength: f32,
     #[serde(default)]
     pub library: Library,
+}
+
+fn default_strength() -> f32 {
+    DEFAULT_STRENGTH
+}
+
+impl Default for SmartSettings {
+    fn default() -> Self {
+        SmartSettings { enabled: false, heavy: false, strength: DEFAULT_STRENGTH, library: Library::default() }
+    }
 }
 
 impl SmartSettings {
@@ -131,11 +147,13 @@ impl Smart {
         if self.song_seconds < SONG_MIN_SECONDS || library.seconds < LIBRARY_MIN_SECONDS {
             return None;
         }
+        let strength = settings.strength.clamp(*STRENGTH_RANGE.start(), *STRENGTH_RANGE.end());
+        let most = MAX_CORRECTION_DB_PER_STRENGTH * strength;
         let mut correction: [f32; FILTERS] =
-            std::array::from_fn(|i| STRENGTH * (library.balance[i] - self.song[i]));
+            std::array::from_fn(|i| strength * (library.balance[i] - self.song[i]));
         // Only the balance between regions changes, not the overall level.
         let mean = correction.iter().sum::<f32>() / FILTERS as f32;
-        correction = correction.map(|c| (c - mean).clamp(-MAX_CORRECTION_DB, MAX_CORRECTION_DB));
+        correction = correction.map(|c| (c - mean).clamp(-most, most));
         Some(std::array::from_fn(|i| taste[i] + correction[i]))
     }
 
@@ -210,7 +228,7 @@ mod tests {
         play(&mut smart, &mut settings.library, bright, 20.0);
         let target = smart.target(&settings).unwrap();
         assert!(target[0] > 1.0 && target[4] < -1.0, "{target:?}");
-        assert!(target.iter().all(|g| g.abs() <= MAX_CORRECTION_DB + 1e-4));
+        assert!(target.iter().all(|g| g.abs() <= MAX_CORRECTION_DB_PER_STRENGTH * DEFAULT_STRENGTH + 1e-4));
         assert!(target.iter().sum::<f32>().abs() < 0.5, "overall level kept: {target:?}");
     }
 
@@ -250,5 +268,21 @@ mod tests {
     fn old_settings_files_load_with_smart_eq_off() {
         let settings: SmartSettings = serde_json::from_str("{}").unwrap();
         assert!(!settings.active());
+        assert_eq!(settings.strength, DEFAULT_STRENGTH);
+    }
+
+    #[test]
+    fn a_stronger_song_fix_moves_further() {
+        let mut settings = SmartSettings { enabled: true, ..SmartSettings::default() };
+        let mut smart = Smart::default();
+        play(&mut smart, &mut settings.library, TYPICAL, 600.0);
+        play(&mut smart, &mut settings.library, [-9.0, -7.0, -8.0, -9.0, -12.0], 20.0);
+        let at = |strength| {
+            let settings = SmartSettings { strength, ..settings };
+            smart.target(&settings).unwrap()[0]
+        };
+        assert!(at(0.2) > 0.0);
+        assert!(at(0.2) < at(DEFAULT_STRENGTH) && at(DEFAULT_STRENGTH) < at(1.0));
+        assert!(at(1.0) <= MAX_CORRECTION_DB_PER_STRENGTH + 1e-4);
     }
 }

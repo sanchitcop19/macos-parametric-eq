@@ -84,8 +84,10 @@ output device and volume keys keep working as usual.
 - **Export.** **Presets > Export…** writes the current sound as an Equalizer APO file
   (ParametricEQ, or GraphicEQ in graphic mode), which Peace, Wavelet, AutoEq and most other
   equalizers read, bass and treble included.
-- **Stays in the menu bar.** Close the window and the EQ keeps running. Switch presets or
-  bypass it from the menu bar item, and optionally open it at login.
+- **Stays in the menu bar.** Close the window and the EQ keeps running. Click the menu bar
+  item for a small panel: EQ on or off, the song fix with its strength, heavy & prog
+  tuning, and bass, each saying what turning it up or down does. Right-click it for
+  presets, bypass and Open at Login.
 - **Headphone crossfeed.** Off, Light, Medium or Strong (bs2b): each ear hears a little of
   the other channel, as with speakers, so hard-panned mixes are less tiring on headphones.
 - **Loudness compensation.** Lifts bass and a little treble as you turn the system volume
