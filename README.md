@@ -101,8 +101,11 @@ output device and volume keys keep working as usual.
   push it past full scale, so it never distorts. On by default, with a checkbox under the
   band list.
 - **Headroom and a suggested preamp.** The top bar shows how far the loudest boost stays
-  under full scale, or how far over it goes, and offers the preamp that just fits. With
-  clip protection off, the part of the curve that would clip is drawn in red.
+  under full scale, or how far over it goes, and offers the preamp that just fits. Tick
+  **Auto headroom** next to the preamp and EQ holds the preamp down by itself so the
+  loudest boost just reaches full scale (your slider keeps its own value, and the value
+  in use is shown beside the tick). With clip protection off, the part of the curve
+  that would clip is drawn in red.
 - **Bypass.** Switch the EQ off and on (⌘B) to compare with the original sound.
 - **Volume-matched A/B.** Click **Set A** to remember the sound, make your change, then
   flip between before and after (⌥⌘B). The louder side is turned down to match, so a

@@ -338,8 +338,9 @@ pub fn show(
     }
     plot.add(Shape::line(total.clone(), Stroke::new(width, accent)));
 
-    // Where the curve goes past full scale with this preamp, it would clip.
-    let ceiling = -state.preamp_db;
+    // Where the curve goes past full scale with the preamp in use (auto headroom
+    // applied), it would clip.
+    let ceiling = -response::effective_preamp_db(state, sample_rate);
     let over = total_db.iter().any(|&db| db > ceiling + OVER_THRESHOLD_DB);
     if over && !state.bypass && !state.clip_protection {
         let y = axes.y(ceiling);
