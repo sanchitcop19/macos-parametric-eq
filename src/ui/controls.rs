@@ -93,6 +93,18 @@ pub fn top_bar(ui: &mut Ui, settings: &mut Settings, view: &View, requests: &mut
         if preamp.double_clicked() {
             state.preamp_db = 0.0;
         }
+        ui.add_space(4.0);
+        ui.checkbox(&mut state.auto_headroom, "Auto headroom")
+            .on_hover_text(
+                "Prevent clipping from boosts: the preamp used is turned down automatically \
+                 so this curve's boosts never take the sound over full scale. The preamp \
+                 slider keeps its own value.",
+            );
+        if state.auto_headroom {
+            let auto = response::effective_preamp_db(state, sample_rate);
+            ui.label(RichText::new(format_gain(auto)).color(p.secondary))
+                .on_hover_text("Preamp in use now, turned down for this curve's loudest boost");
+        }
         headroom(ui, state, sample_rate, p);
 
         ui.add_space(8.0);
@@ -133,7 +145,9 @@ fn headroom(ui: &mut Ui, state: &mut EqState, sample_rate: f64, p: &Palette) {
         return;
     }
     let peak = response::peak_db(state, sample_rate);
-    let headroom = -(peak + state.preamp_db);
+    // What plays, not just what the slider says: with auto headroom on the effective
+    // preamp is already capped, so this never reports the curve as over when it is not.
+    let headroom = -(peak + response::effective_preamp_db(state, sample_rate));
     if headroom < -OVER_THRESHOLD_DB {
         let (color, hint) = if state.clip_protection {
             (p.secondary, "Clip Protection turns the output down while boosts go over full scale")
@@ -149,7 +163,10 @@ fn headroom(ui: &mut Ui, state: &mut EqState, sample_rate: f64, p: &Palette) {
         .on_hover_text("How far the loudest boost stays under full scale");
     }
     let suggested = response::suggested_preamp_db(peak);
-    if suggested < 0.0
+    // With auto headroom on it already applies this, live, and leaves the stored
+    // preamp alone, so there is nothing to offer.
+    if !state.auto_headroom
+        && suggested < 0.0
         && (suggested - state.preamp_db).abs() >= SUGGEST_THRESHOLD_DB
         && ui
             .small_button(format!("Apply {}", format_gain(suggested)))

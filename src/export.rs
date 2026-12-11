@@ -1,6 +1,7 @@
 //! Writes the current sound as an Equalizer APO configuration, the format AutoEq, Peace,
 //! Wavelet and most other equalizers read, so a curve made here can be used elsewhere.
 
+use crate::dsp::response::effective_preamp_db;
 use crate::dsp::stages::Stages;
 use crate::state::{EqState, FilterKind, Mode};
 use std::fmt::Write;
@@ -29,6 +30,11 @@ fn num(value: f32) -> String {
 /// The configuration for `state`. Parametric bands become filters, as do bass and treble;
 /// graphic sliders become a GraphicEQ line of the whole curve. Balance has no equivalent
 /// that other equalizers share, so it is noted and left out.
+///
+/// The Preamp line is the effective one: with auto headroom on it is the preamp the user
+/// actually hears (worked out from this curve at 48 kHz), not the stored one, because the
+/// file must protect against clipping in the other equalizer exactly as EQ does here.
+/// The stored preamp is unchanged, and with auto headroom off the two are the same.
 pub fn equalizer_apo(state: &EqState, name: &str) -> String {
     let mut out = String::new();
     // Writing to a String cannot fail.
@@ -36,7 +42,7 @@ pub fn equalizer_apo(state: &EqState, name: &str) -> String {
     if state.balance != 0.0 {
         _ = writeln!(out, "# Balance is not included");
     }
-    _ = writeln!(out, "Preamp: {} dB", num(state.preamp_db));
+    _ = writeln!(out, "Preamp: {} dB", num(effective_preamp_db(state, RATE)));
     match state.mode {
         Mode::Parametric => {
             let tone = [
@@ -105,6 +111,27 @@ mod tests {
         assert_eq!((peak.kind, peak.freq, peak.q, peak.enabled), (FilterKind::Peak, 1_234.5, 2.0, false));
         assert!((peak.gain_db + 3.25).abs() < 0.01);
         assert_eq!(back.curve.bands[0].kind, FilterKind::HighPass);
+    }
+
+    #[test]
+    fn auto_headroom_exports_the_preamp_the_user_hears() {
+        let mut peak = Band::new(FilterKind::Peak, 1_000.0);
+        peak.gain_db = 8.0;
+        let boosted = EqState { bands: vec![peak], auto_headroom: true, ..EqState::default() };
+        // On: the exported preamp protects against clipping, as playback does, and
+        // the stored preamp (0) is not what is written.
+        let text = equalizer_apo(&boosted, "Auto");
+        let back = crate::import::parse(&text).unwrap();
+        assert!((back.curve.preamp_db + 8.0).abs() < 0.15, "{text}");
+        assert_eq!(boosted.preamp_db, 0.0);
+        // A stored preamp already lower than the cap is exported unchanged.
+        let lower = EqState { preamp_db: -12.0, ..boosted.clone() };
+        let back = crate::import::parse(&equalizer_apo(&lower, "Auto")).unwrap();
+        assert_eq!(back.curve.preamp_db, -12.0);
+        // Off: exactly the stored preamp, as before.
+        let off = EqState { auto_headroom: false, ..boosted };
+        let back = crate::import::parse(&equalizer_apo(&off, "Auto")).unwrap();
+        assert_eq!(back.curve.preamp_db, 0.0);
     }
 
     #[test]

@@ -1,6 +1,7 @@
 use super::biquad::{BiquadState, Coeffs};
 use super::crossfeed::{Bs2b, Crossfeeder};
 use super::effects::{Effects, loudness_filters};
+use super::response::effective_preamp_db;
 use super::stages::{MAX_STAGES, Stages, balance_db};
 use super::sweep::SweepParams;
 use crate::state::EqState;
@@ -18,7 +19,8 @@ const LIMIT_RELEASE_SECONDS: f64 = 0.100;
 #[derive(Clone, Copy, Debug)]
 pub struct ChainParams {
     pub stages: Stages,
-    /// Linear gain for each channel: the preamp, with the balance cut on one side.
+    /// Linear gain for each channel: the effective preamp (auto headroom applied when
+    /// it is on; see `effective_preamp_db`), with the balance cut on one side.
     pub gain: [f64; 2],
     pub bypass: bool,
     /// Turn the output down for as long as it would otherwise exceed full scale.
@@ -34,7 +36,12 @@ pub struct ChainParams {
 impl ChainParams {
     pub fn from_state(state: &EqState, sample_rate: f64) -> Self {
         let balance = balance_db(state.balance);
-        let gain = |channel: usize| 10f64.powf((state.preamp_db + balance[channel]) as f64 / 20.0);
+        // The one place the stored preamp becomes a gain: auto headroom caps it here,
+        // from this curve's sampled peak, so every path that builds a chain (the
+        // window, per-app and per-output states, A/B and compare) follows a curve
+        // change live without ever writing the stored preamp.
+        let preamp = effective_preamp_db(state, sample_rate);
+        let gain = |channel: usize| 10f64.powf((preamp + balance[channel]) as f64 / 20.0);
         let sweep = state.sweep.enabled.then(|| SweepParams::from_state(&state.sweep));
         ChainParams {
             stages: Stages::new(state, sample_rate),
@@ -466,6 +473,40 @@ mod tests {
         steady_peak(&mut chain, 1_000.0, 48_000, 1);
         assert!(chain.settled);
         assert_eq!(chain.active, 2 + state.bands.len());
+    }
+
+    #[test]
+    fn auto_headroom_caps_the_gain_at_the_curve_s_peak_and_follows_it_live() {
+        // +8 dB peak, no stored preamp: with auto headroom on the gain takes the
+        // boost back off, so a sine at the peak comes out at its own level.
+        let mut state = state_with_peak(8.0);
+        state.auto_headroom = true;
+        let params = ChainParams::from_state(&state, FS);
+        assert!((20.0 * params.gain[0].log10() + 8.0).abs() < 0.05, "{}", params.gain[0]);
+        let mut chain = Chain::new(FS, &params);
+        let peak = steady_peak(&mut chain, 1_000.0, 48_000, 4_800);
+        assert!((peak - 0.25).abs() < 1e-3, "{peak}");
+        assert_eq!(state.preamp_db, 0.0, "the stored preamp is never mutated");
+
+        // A stored preamp already lower than the cap wins, untouched.
+        state.preamp_db = -12.0;
+        let params = ChainParams::from_state(&state, FS);
+        assert!((20.0 * params.gain[0].log10() + 12.0).abs() < 1e-9, "{}", params.gain[0]);
+
+        // Off again, the gain is exactly the stored preamp, as before.
+        state.auto_headroom = false;
+        state.preamp_db = 0.0;
+        let params = ChainParams::from_state(&state, FS);
+        assert!((params.gain[0] - 1.0).abs() < 1e-12, "{}", params.gain[0]);
+
+        // Live: flatten the curve and the cap goes with it, through the same chain.
+        state.auto_headroom = true;
+        chain.set_params(&ChainParams::from_state(&state, FS));
+        steady_peak(&mut chain, 1_000.0, 48_000, 4_800);
+        let flat = EqState { auto_headroom: true, clip_protection: false, ..EqState::default() };
+        chain.set_params(&ChainParams::from_state(&flat, FS));
+        let peak = steady_peak(&mut chain, 1_000.0, 48_000, 4_800);
+        assert!((peak - 0.25).abs() < 1e-3, "{peak}");
     }
 
     #[test]

@@ -227,6 +227,12 @@ pub struct EqState {
     /// Whether a limiter holds the output under full scale instead of letting it clip.
     #[serde(default = "enabled")]
     pub clip_protection: bool,
+    /// Whether the preamp used for playback is turned down automatically so boosts
+    /// cannot take the output over full scale. The stored preamp is never changed to
+    /// do it. Like bypass and clip protection it is a way of listening, so presets,
+    /// per-output curves and undo do not carry it (it is not part of `Curve`).
+    #[serde(default)]
+    pub auto_headroom: bool,
     /// A diagnostic frequency sweep, off by default.
     #[serde(default = "Sweep::default_sweep")]
     pub sweep: Sweep,
@@ -270,6 +276,7 @@ impl Default for EqState {
             balance: 0.0,
             bypass: false,
             clip_protection: true,
+            auto_headroom: false,
             sweep: Sweep::default_sweep(),
         }
     }
@@ -1076,6 +1083,20 @@ mod tests {
         let old = br#"{"bands":[],"preamp_db":-1.0,"bypass":false}"#;
         let settings = Settings::parse(old).unwrap();
         assert_eq!(settings.eq.sweep, Sweep::default_sweep());
+    }
+
+    #[test]
+    fn auto_headroom_defaults_off_and_survives_a_round_trip() {
+        // A file written before the setting existed loads with it off, unchanged.
+        let old = br#"{"bands":[],"preamp_db":-1.0,"bypass":false}"#;
+        assert!(!Settings::parse(old).unwrap().eq.auto_headroom);
+        assert!(!Settings::default().eq.auto_headroom);
+
+        let mut settings = with_preamp(-2.0);
+        settings.eq.auto_headroom = true;
+        let settings = Settings::parse(&serde_json::to_vec(&settings).unwrap()).unwrap();
+        assert!(settings.eq.auto_headroom);
+        assert_eq!(settings.eq.preamp_db, -2.0);
     }
 
     #[test]

@@ -17,14 +17,17 @@ impl Snapshot {
         }
     }
 
-    /// Bypass and clip protection are ways of listening, not edits, so they stay as they
-    /// are. The mode comes back with the rest, so an undo always shows what it changed.
+    /// Bypass, clip protection and auto headroom are ways of listening, not edits, so
+    /// they stay as they are. The mode comes back with the rest, so an undo always
+    /// shows what it changed.
     fn restore(self, settings: &mut Settings) {
         let eq = &settings.eq;
-        let (bypass, clip_protection, sweep) = (eq.bypass, eq.clip_protection, eq.sweep);
+        let (bypass, clip_protection, auto_headroom, sweep) =
+            (eq.bypass, eq.clip_protection, eq.auto_headroom, eq.sweep);
         settings.eq = self.eq;
         settings.eq.bypass = bypass;
         settings.eq.clip_protection = clip_protection;
+        settings.eq.auto_headroom = auto_headroom;
         // Nor is a sweep, which undoing an edit made while one played would start again.
         settings.eq.sweep = sweep;
         // The preset may have been deleted since.
@@ -35,8 +38,8 @@ impl Snapshot {
     }
 }
 
-/// Undo history for edits to the sound. Switching mode on its own, bypass and clip
-/// protection are never recorded.
+/// Undo history for edits to the sound. Switching mode on its own, bypass, clip
+/// protection and auto headroom are never recorded.
 #[derive(Default)]
 pub struct History {
     undo: Vec<Snapshot>,
@@ -193,6 +196,26 @@ mod tests {
         assert!(history.undo(&mut edited));
         assert_eq!(edited.eq.preamp_db, 0.0);
         assert!(edited.eq.bypass);
+    }
+
+    #[test]
+    fn auto_headroom_is_a_way_of_listening_not_an_edit() {
+        let mut history = History::default();
+        // Toggling it alone records nothing.
+        let mut toggled = with_preamp(0.0);
+        toggled.eq.auto_headroom = true;
+        history.observe(&with_preamp(0.0), &toggled, false);
+        assert!(!history.can_undo());
+
+        // And undoing a real edit leaves the toggle as it now stands.
+        let mut settings = with_preamp(0.0);
+        settings.eq.preamp_db = -3.0;
+        history.observe(&with_preamp(0.0), &settings, false);
+        history.observe(&settings, &settings, false);
+        settings.eq.auto_headroom = true;
+        assert!(history.undo(&mut settings));
+        assert_eq!(settings.eq.preamp_db, 0.0);
+        assert!(settings.eq.auto_headroom);
     }
 
     #[test]

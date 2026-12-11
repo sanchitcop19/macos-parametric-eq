@@ -34,15 +34,20 @@ impl Ab {
     /// How far A and B are each turned down, in dB, to play at the same loudness. The
     /// quieter one is left alone, so neither is ever boosted.
     pub fn trims(&self, current: &EqState, sample_rate: f64) -> (f32, f32) {
-        let a = loudness_db(&self.reference, sample_rate);
+        // A is measured as it will play: with the current ways of listening, auto
+        // headroom included, so the match is against the effective preamp on both sides.
+        let mut reference = self.reference.clone();
+        reference.auto_headroom = current.auto_headroom;
+        let a = loudness_db(&reference, sample_rate);
         let b = loudness_db(current, sample_rate);
         let target = a.min(b);
         (target - a, target - b)
     }
 
     /// What the audio thread should play: A's sound or the current one, matched. Bypass,
-    /// clip protection and the sweep are ways of listening, so they always come from the
-    /// current settings.
+    /// clip protection, auto headroom and the sweep are ways of listening, so they always
+    /// come from the current settings. Auto headroom then caps each side by that side's
+    /// own curve, through `ChainParams::from_state`.
     pub fn params(&self, current: &EqState, sample_rate: f64) -> ChainParams {
         let (trim_a, trim_b) = self.trims(current, sample_rate);
         if !self.hearing_a {
@@ -51,6 +56,7 @@ impl Ab {
         let mut a = self.reference.clone();
         a.bypass = current.bypass;
         a.clip_protection = current.clip_protection;
+        a.auto_headroom = current.auto_headroom;
         a.sweep = current.sweep;
         ChainParams::from_state(&a, sample_rate).trimmed(trim_a)
     }
@@ -105,5 +111,22 @@ mod tests {
         assert!((a.gain[0] - 10f64.powf(trim_a as f64 / 20.0)).abs() < 1e-9);
         ab.edited();
         assert!(!ab.hearing_a);
+    }
+
+    #[test]
+    fn auto_headroom_caps_each_side_by_its_own_curve() {
+        // A boosts +8 dB with auto headroom off when it was remembered; B is flat with
+        // it on now. Hearing A plays it with the current toggle, so its gain carries
+        // A's own cap (-8 dB) plus the loudness trim, not the raw stored preamp.
+        let before = with_cut(8.0);
+        let mut ab = Ab::new(&before);
+        let current = EqState { auto_headroom: true, ..EqState::default() };
+        ab.toggle();
+        let a = ab.params(&current, FS);
+        let (trim_a, _) = ab.trims(&current, FS);
+        let expected = 10f64.powf((-8.0 + trim_a) as f64 / 20.0);
+        assert!((a.gain[0] - expected).abs() < 1e-6, "{} vs {expected}", a.gain[0]);
+        // The remembered sound itself still has its stored preamp untouched.
+        assert_eq!(ab.reference.preamp_db, 0.0);
     }
 }
